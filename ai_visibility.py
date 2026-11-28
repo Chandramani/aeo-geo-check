@@ -383,6 +383,7 @@ def compute(results: dict) -> dict:
                               "appeared": sum(r["engine"] == label for r in appeared),
                               "first": sum(r["engine"] == label and r["first"] for r in counted)} for label in engines},
         "by_dimension": dimensions,
+        "brand_domains": [d.lower().removeprefix("www.") for d in results["config"]["brand"].get("domains", [])],
         "prompts": list(prompts.values()), "rows": rows,
         "top_competitors": [c["name"] for c in sorted(competitors, key=lambda c: -sum(
             c["name"] in row["brands"] for row in counted))][:int(config.get("report", {}).get("competitor_columns", 3))],
@@ -568,6 +569,99 @@ def analyze(results: dict, metrics: dict, client=None) -> dict:
     return narrative
 
 
+JUDGE_PROMPT = """You are reviewing what AI assistants tell a buyer who asks directly about {brand}{category}.
+
+Each answer below replies to a question that names {brand}. Judge every answer on its own, from its text alone.
+Write for a marketing leader at {brand}. Be specific and plain. Do not flatter and do not dramatize.
+
+For each answer:
+- knowledge: "full" if it answers the question about {brand} with specifics, "partial" if it is vague or hedged,
+  "none" if it does not know the brand or confuses it with something else.
+- sentiment: the overall impression a buyer is left with: "positive", "mixed", "negative" or "neutral".
+- verdict: one sentence saying what a buyer would conclude about {brand} from this answer.
+- strengths: up to 4 short phrases, the strengths the answer attributes to {brand}.
+- concerns: up to 4 short phrases, the weaknesses, limits or complaints the answer attributes to {brand}.
+- pricing: what the answer says {brand} costs, quoted as stated, or an empty string if it gives no price.
+- steers_to: other products the answer recommends instead of, or ahead of, {brand}.
+- claims_to_check: up to 4 specific factual claims about {brand} (prices, customer counts, ratings, integrations,
+  features, funding, founding details) that the company should confirm are correct. Quote figures unchanged.
+
+Then write a summary of 2 to 3 sentences across all the answers: how {brand} is described, where the assistants
+agree or contradict each other, and the most important concern. You cannot tell whether a claim is true, so do
+not call any claim right or wrong. State figures only as they appear in the answers.
+
+ANSWERS
+{answers}"""
+
+
+def _branded_rows(metrics: dict) -> list[dict]:
+    branded = {p["id"] for p in metrics["prompts"] if p["branded"]}
+    return [row for row in metrics["rows"] if row["prompt_id"] in branded and not row["error"]]
+
+
+def judge_branded(results: dict, metrics: dict, client=None) -> dict:
+    """Ask a model how the answers to prompts naming the brand describe it. One call for all of them."""
+    from typing import Literal
+
+    from pydantic import BaseModel
+
+    class Judgment(BaseModel):
+        prompt_id: int
+        engine: str
+        run: int
+        knowledge: Literal["full", "partial", "none"]
+        sentiment: Literal["positive", "mixed", "negative", "neutral"]
+        verdict: str
+        strengths: list[str]
+        concerns: list[str]
+        pricing: str
+        steers_to: list[str]
+        claims_to_check: list[str]
+
+    class Review(BaseModel):
+        summary: str
+        judgments: list[Judgment]
+
+    rows = _branded_rows(metrics)
+    if not rows:
+        raise EngineError(f"No prompt names {metrics['brand']}, so there is nothing to judge.")
+    settings = results["config"].get("analysis", {})
+    if client is None:
+        import anthropic
+        key = os.environ.get(settings.get("api_key_env", "ANTHROPIC_API_KEY"), "")
+        if not key:
+            raise EngineError(f"{settings.get('api_key_env', 'ANTHROPIC_API_KEY')} is not set, so the answers can't be judged.")
+        client = anthropic.Anthropic(api_key=key)
+    prompt_text = {p["id"]: p["text"] for p in metrics["prompts"]}
+    answers = "\n\n".join(f"--- Q{row['prompt_id']} / {row['engine']} (run {row['run']}) ---\n"
+                          f"Question: {prompt_text[row['prompt_id']]}\n{row['text']}" for row in rows)
+    category = f", in the category of {results['config']['category']}" if results["config"].get("category") else ""
+    response = client.messages.parse(
+        model=settings.get("model", "claude-opus-5-5"), max_tokens=16000, output_format=Review,
+        messages=[{"role": "user", "content": JUDGE_PROMPT.format(brand=metrics["brand"], category=category, answers=answers)}])
+    if response.stop_reason == "refusal" or response.parsed_output is None:
+        raise EngineError("The model did not return a judgment.")
+    review = response.parsed_output.model_dump()
+
+    known = {(row["prompt_id"], row["engine"], row["run"]): row for row in rows}
+    judgments = []
+    for item in review["judgments"]:
+        row = known.pop((item["prompt_id"], item["engine"], item["run"]), None)
+        if row is None:      # not an answer we sent, or judged twice
+            continue
+        if item["pricing"] and unverified_figures(item["pricing"], row["text"]):
+            item["pricing"] = ""          # a price the answer does not contain
+        item["claims_to_check"] = [c for c in item["claims_to_check"] if not unverified_figures(c, row["text"])]
+        item["cites_brand_site"] = any(source_domain(s) in metrics["brand_domains"] for s in row["sources"])
+        judgments.append(item)
+    counts = Counter(item["sentiment"] for item in judgments)
+    tally = ", ".join(f"{counts[name]} {name}" for name in ("positive", "mixed", "negative", "neutral") if counts[name])
+    summary = review["summary"]
+    if unverified_figures(summary, answers + f" {len(judgments)} {len(rows)}"):
+        summary = f"Of {len(judgments)} answers to questions naming {metrics['brand']}: {tally}."
+    return {"summary": summary, "tally": tally, "judgments": judgments, "not_judged": len(known), "model": response.model}
+
+
 def rule_narrative(metrics: dict, reason: str = "") -> dict:
     return {"headline": rule_headline(metrics), "alert": rule_alert(metrics), **rule_insights(metrics),
             "response_notes": [], "source": "rules", "model": "", "replaced": [], "reason": reason}
@@ -602,6 +696,11 @@ def methodology(results: dict, metrics: dict, narrative: dict) -> list[str]:
     else:
         notes.append("Counts and text are computed by rules. No model interpreted the answers"
                      + (f" ({narrative['reason']})." if narrative.get("reason") else "."))
+    if narrative.get("branded"):
+        review = narrative["branded"]
+        notes.append(f"Answers to prompts naming {metrics['brand']} were judged by {review['model']} from the answer text alone. "
+                     "It cannot tell whether a claim is true: claims to check are listed for the company to confirm. "
+                     "Prices and figures it quoted were checked against the answer and dropped if not found there.")
     return notes
 
 
@@ -628,7 +727,15 @@ h2 i{font-style:normal;color:var(--bad);font-size:11px}h2 span{margin-left:auto;
 table{width:100%;border-collapse:collapse;font-size:12px}th{background:var(--ink);color:#fff;font-size:10px;letter-spacing:.05em;text-transform:uppercase;padding:7px 8px;text-align:left}
 th.e,td.e{text-align:center;width:74px}th.c{background:#3a4a66}td.c{color:var(--muted);font-variant-numeric:tabular-nums}td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}tr:nth-child(even) td{background:#fafbfd}
 .num{display:inline-block;width:18px;height:18px;line-height:18px;border-radius:50%;background:var(--bad);color:#fff;font-size:10px;text-align:center}
-.num.x{background:#7c8798}.dim{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-top:2px}.m{color:var(--good);font-weight:600}.nm{color:var(--bad);font-weight:600}.ex{color:var(--muted);font-size:11px;text-align:center}
+.num.x{background:#7c8798}
+.judge{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-top:10px;break-inside:avoid}
+.jh{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.jv{margin:6px 0 8px}.js{font-size:13px!important;color:var(--ink)!important}
+.jq{display:flex;gap:8px;align-items:baseline;font-size:12px;margin-top:4px}
+.jg{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;font-size:12px}.jg b,.jl b{font-size:10px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.jg ul{margin:3px 0 0;padding-left:16px}.jl{font-size:12px;margin-top:8px}.none{display:block;color:var(--muted);font-size:12px}
+.chip{font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;padding:2px 8px;border-radius:99px;background:#e8ebf0;color:#3d4757}
+.chip.positive{background:#dcf3e4;color:#17603a}.chip.negative{background:#fbe0de;color:#8f251c}.chip.mixed{background:#fdefd0;color:#7a5200}
+@media(max-width:640px){.jg{grid-template-columns:1fr}}.dim{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-top:2px}.m{color:var(--good);font-weight:600}.nm{color:var(--bad);font-weight:600}.ex{color:var(--muted);font-size:11px;text-align:center}
 .three{display:grid;grid-template-columns:repeat(3,1fr);background:var(--panel);border:1px solid var(--line);border-radius:10px}
 .three div{padding:14px;border-left:1px solid var(--line)}.three div:first-child{border-left:0}
 .three h3{margin:0 0 6px;font-size:11px;letter-spacing:.05em;text-transform:uppercase}.three p{margin:0;font-size:12px;color:#3d4a61}
@@ -705,6 +812,28 @@ def build_html(results: dict, metrics: dict, narrative: dict, sample: bool = Fal
                        f'<pre>{esc(row["text"]) or "(no answer)"}</pre>'
                        + (f'<div class="src">Sources: {esc(sources)}</div>' if sources else "") + "</details>")
 
+    review = narrative.get("branded") or {}
+    judged = ""
+    if review.get("judgments"):
+        def items(values):
+            return "<ul>" + "".join(f"<li>{esc(v)}</li>" for v in values) + "</ul>" if values else '<span class="none">none stated</span>'
+        cards = []
+        for j in sorted(review["judgments"], key=lambda j: (j["prompt_id"], engines.index(j["engine"]) if j["engine"] in engines else 99, j["run"])):
+            steer = f'<div class="jl"><b>Steers to</b> {esc(", ".join(j["steers_to"]))}</div>' if j["steers_to"] else ""
+            cards.append(
+                f'<div class="judge"><div class="jh"><b>Q{j["prompt_id"]} · {esc(j["engine"])}</b>'
+                f'{f" · run {j['run']}" if runs > 1 else ""}<span class="chip {esc(j["sentiment"])}">{esc(j["sentiment"])}</span>'
+                f'<span class="chip k">knowledge: {esc(j["knowledge"])}</span>'
+                f'{"<span class=\'chip k\'>cites brand site</span>" if j.get("cites_brand_site") else ""}</div>'
+                f'<p class="jv">{esc(j["verdict"])}</p><div class="jg"><div><b>Strengths stated</b>{items(j["strengths"])}</div>'
+                f'<div><b>Concerns stated</b>{items(j["concerns"])}</div><div><b>Claims to check</b>{items(j["claims_to_check"])}</div></div>'
+                f'<div class="jl"><b>Pricing stated</b> {esc(j["pricing"]) or "none"}</div>{steer}</div>')
+        questions = "".join(f'<div class="jq"><span class="num x">{p["id"]}</span>{esc(p["text"])}</div>'
+                            for p in metrics["prompts"] if p["branded"])
+        judged = (f'<h2><i>05</i>When buyers ask about {esc(brand)} by name<span>{len(review["judgments"])} answers judged'
+                  f'{f" · {esc(review['tally'])}" if review.get("tally") else ""}</span></h2>'
+                  f'<div class="card"><p class="js">{esc(review["summary"])}</p>{questions}</div>{"".join(cards)}')
+
     prepared = esc(report.get("prepared_by", ""))
     contact = esc(report.get("contact", ""))
     engine_line = " · ".join(esc(e) for e in engines)
@@ -740,11 +869,12 @@ def build_html(results: dict, metrics: dict, narrative: dict, sample: bool = Fal
 <div><h3>Competitor proof</h3><p>{esc(narrative["competitor_proof"])}</p></div>
 <div><h3>Peer signal</h3><p>{esc(narrative["peer_signal"])}</p></div></div>
 
+{judged}
 <div class="method"><b>Methodology</b><ul>{"".join(f"<li>{esc(note)}</li>" for note in methodology(results, metrics, narrative))}</ul></div>
 <div class="foot"><span>{esc(brand)}{f" | Prepared by {prepared}" if prepared else ""}{f" | {contact}" if contact else ""}</span>
 <span>{"Confidential" if report.get("confidential") else ""}</span></div>
 
-<div class="answers"><h2><i>05</i>Every answer<span>{metrics["total_responses"]} responses, as returned</span></h2>
+<div class="answers"><h2><i>{"06" if judged else "05"}</i>Every answer<span>{metrics["total_responses"]} responses, as returned</span></h2>
 {"".join(answers)}</div>
 </div></body></html>
 """
@@ -816,6 +946,16 @@ def build_workbook(results: dict, metrics: dict, narrative: dict, path: str | Pa
         [6, 50, 12, 20, 6, 9, 12, 10, *[12] * len(rivals), 30, 36, 16, 110, 60, 30],
         wrap=(1, *[n + len(rivals) for n in (8, 9, 11, 12, 13)]))
 
+    review = narrative.get("branded") or {}
+    if review.get("judgments"):
+        sheet("Branded answers", ["No.", "Prompt", "Engine", "Run", "Knowledge of the brand", "Sentiment", "Verdict", "Strengths stated",
+                                  "Concerns stated", "Pricing stated", "Steers to", "Claims to check", "Cites brand site"], [
+            [j["prompt_id"], prompt_text[j["prompt_id"]], j["engine"], j["run"], j["knowledge"], j["sentiment"], j["verdict"],
+             "\n".join(j["strengths"]), "\n".join(j["concerns"]), j["pricing"], ", ".join(j["steers_to"]),
+             "\n".join(j["claims_to_check"]), "yes" if j.get("cites_brand_site") else "no"]
+            for j in review["judgments"]] + [["", "Summary", "", "", "", "", review["summary"]]],
+            [6, 44, 12, 6, 14, 12, 60, 44, 44, 30, 26, 60, 12], wrap=(1, 6, 7, 8, 9, 11))
+
     sheet("Competitors", ["Brand", "Group", "Responses naming it", "Share of counted responses", "Prompts that name it",
                           "Responses excluding those prompts", "Counted excluding those prompts"], [
         [c["name"], c["group"], c["responses"], round(c["rate"], 4), _ids(c["prompts_naming_it"]),
@@ -851,10 +991,21 @@ def interpret(results: dict, metrics: dict, enabled: bool = True, client=None, l
     if not metrics["counted"]:
         return rule_narrative(metrics, "there were no answers to interpret")
     try:
-        return analyze(results, metrics, client)
+        narrative = analyze(results, metrics, client)
     except Exception as error:
         log(f"Interpretation by a model was skipped: {error}")
         return rule_narrative(metrics, str(error)[:160])
+    return add_branded_review(results, metrics, narrative, client, log)
+
+
+def add_branded_review(results: dict, metrics: dict, narrative: dict, client=None, log=print) -> dict:
+    """Add the judgment of answers to prompts naming the brand, when there are any. Never raises."""
+    if _branded_rows(metrics) and results["config"].get("analysis", {}).get("judge_branded", True):
+        try:
+            narrative["branded"] = judge_branded(results, metrics, client)
+        except Exception as error:
+            log(f"Judging the branded answers was skipped: {error}")
+    return narrative
 
 
 # --------------------------------------------------------------------------- demo
@@ -904,6 +1055,8 @@ def main(argv: list[str] | None = None) -> int:
     rebuild.add_argument("--results", required=True)
     rebuild.add_argument("--env", default=".env")
     rebuild.add_argument("--analysis", action="store_true", help="interpret the saved answers again with a model")
+    rebuild.add_argument("--judge", action="store_true",
+                         help="judge the saved answers to prompts naming the brand, keeping the rest of the report")
     demo = commands.add_parser("demo", help="write a sample report from made-up answers")
     demo.add_argument("--out-dir", default="visibility_results/demo")
     args = parser.parse_args(argv)
@@ -915,15 +1068,21 @@ def main(argv: list[str] | None = None) -> int:
             load_env(args.env)
             results = json.loads(Path(args.results).read_text(encoding="utf-8"))
             narrative = interpret(results, compute(results)) if args.analysis else None
+            if args.judge and not args.analysis:
+                metrics = compute(results)
+                narrative = add_branded_review(results, metrics, results.get("analysis") or rule_narrative(metrics))
             written = write_outputs(results, Path(args.results).parent, narrative)
         else:
             load_env(args.env)
             config = load_config(args.config)
             calls = planned_calls(config)
+            judged = config["analysis"].get("judge_branded", True) and any(
+                first_mention(p["text"], config["brand"]) is not None for p in config["prompts"])
+            interpreting = "2 calls" if judged else "1 call"
             missing = sorted({e["api_key_env"] for e in config["engines"] if not os.environ.get(e["api_key_env"])})
             print(f"{len(config['prompts'])} prompts x {len(config['engines'])} engines x "
                   f"{config['runs_per_prompt']} run(s) = {calls} calls"
-                  + ("" if args.no_analysis or not config["analysis"]["enabled"] else ", plus 1 call to interpret the answers"))
+                  + ("" if args.no_analysis or not config["analysis"]["enabled"] else f", plus {interpreting} to interpret the answers"))
             for engine in config["engines"]:
                 state = "key found" if os.environ.get(engine["api_key_env"]) else f"{engine['api_key_env']} NOT SET"
                 print(f"  {engine['label']:<10} {engine['provider']:<10} {engine['model']:<22} "

@@ -214,7 +214,7 @@ Each run writes three files to `visibility_results/<brand>-<date>/`:
 |---|---|
 | `report.html` | The one-page snapshot, followed by every answer. Print it to PDF from a browser. |
 | `answers.xlsx` | The full text of every answer, with a yes/no column for the brand and for each competitor, plus sheets for prompts, competitors, cited sources and methodology |
-| `results.json` | The raw data. `python ai_visibility.py report --results <file>` rebuilds the report from it without asking again. |
+| `results.json` | The raw data. `python ai_visibility.py report --results <file>` rebuilds the report from it without asking again; add `--judge` to judge the saved branded answers. |
 
 ### The config
 
@@ -225,7 +225,7 @@ Each run writes three files to `visibility_results/<brand>-<date>/`:
 | `prompts` | The questions to ask. A prompt that names your brand is asked but left out of the counts, since the answer is bound to mention it. Write them the way a buyer would type them, one question each. A prompt can be a string or `{"text": ..., "dimension": ...}`; with a dimension (category, problem-led, alternatives and so on) the report also breaks the appearance rate down by kind of question. |
 | `engines` | One entry per assistant: `provider` (`openai`, `anthropic` or `google`), `model`, the name of the environment variable holding its key, and whether to use web search |
 | `runs_per_prompt` | Ask each prompt this many times. Answers vary, so more runs give a steadier number at more cost. |
-| `analysis` | The model that interprets the answers. Set `enabled` to `false` to write the report by rule. |
+| `analysis` | The model that interprets the answers. Set `enabled` to `false` to write the report by rule, or `judge_branded` to `false` to skip judging the answers to prompts that name your brand. |
 | `report` | `prepared_by`, `contact`, `confidential`, and how many competitors get a column in the prompt table |
 
 ### How it works
@@ -241,6 +241,8 @@ Each run writes three files to `visibility_results/<brand>-<date>/`:
 | Cited sources | Domains the assistants cited, and how often when the brand was missing |
 
 A brand that appears only in a cited source, and not in the answer text, is not counted as a mention.
+
+**Branded answers are judged, not counted.** A prompt that names your brand tells you nothing about visibility, but its answers are what a buyer reads when they look you up. A second call judges each of those answers: whether the assistant knows the brand, the impression it leaves, the strengths and concerns it states, the price it quotes, the products it steers the buyer to, and the factual claims worth checking. The model can't tell whether a claim is true, so claims are listed for you to confirm. A price or figure the judge quotes that isn't in the answer is dropped. The report shows this as "When buyers ask about the brand by name", and the workbook has a `Branded answers` sheet.
 
 **Interpretation is done by a model.** How the brand was described, and what the pattern across answers means, need judgment. One call sends every answer and the computed numbers to Claude, which writes the headline, the alert, the three insight paragraphs and a note on each answer.
 

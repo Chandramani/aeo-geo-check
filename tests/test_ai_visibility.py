@@ -218,6 +218,83 @@ class DimensionTests(unittest.TestCase):
             config(prompts=["Best tools?", {"text": "  "}])
 
 
+class BrandedJudgeTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = config(prompts=["Best tools for sales teams?", "What is Acme Hub and what does it cost?"])
+        self.results = results_from({
+            (1, "ChatGPT"): "Bigco.",
+            (2, "ChatGPT"): {"text": "Acme Hub is a sales tool. It costs $30 per user. Rated 4.8 on review sites.",
+                             "sources": [{"url": "https://www.acmehub.example/pricing", "title": ""}], "model": "m"},
+            (2, "Claude"): "I am not sure what Acme Hub is. Consider Bigco."}, self.cfg)
+        self.m = av.compute(self.results)
+
+    def client(self, summary="Both answers describe Acme Hub briefly.", **first):
+        judgments = [{"prompt_id": 2, "engine": "ChatGPT", "run": 1, "knowledge": "full", "sentiment": "positive",
+                      "verdict": "A credible sales tool.", "strengths": ["simple"], "concerns": [], "pricing": "$30 per user",
+                      "steers_to": [], "claims_to_check": ["Rated 4.8 on review sites", "Has 900 customers"], **first},
+                     {"prompt_id": 2, "engine": "Claude", "run": 1, "knowledge": "none", "sentiment": "neutral",
+                      "verdict": "The assistant does not know it.", "strengths": [], "concerns": ["unknown"], "pricing": "",
+                      "steers_to": ["Bigco"], "claims_to_check": []},
+                     {"prompt_id": 1, "engine": "ChatGPT", "run": 1, "knowledge": "none", "sentiment": "neutral",
+                      "verdict": "Not a branded answer.", "strengths": [], "concerns": [], "pricing": "", "steers_to": [],
+                      "claims_to_check": []}]
+        calls = []
+
+        def parse(**kwargs):
+            calls.append(kwargs)
+            parsed = kwargs["output_format"](summary=summary, judgments=judgments)
+            return types.SimpleNamespace(parsed_output=parsed, stop_reason="end_turn", model="claude-opus-5-5")
+
+        return types.SimpleNamespace(messages=types.SimpleNamespace(parse=parse)), calls
+
+    def test_only_branded_answers_are_sent_and_kept(self):
+        client, calls = self.client()
+        review = av.judge_branded(self.results, self.m, client)
+        sent = calls[0]["messages"][0]["content"]
+        self.assertIn("--- Q2 / Claude (run 1) ---", sent)
+        self.assertNotIn("--- Q1 /", sent)
+        self.assertEqual([(j["prompt_id"], j["engine"]) for j in review["judgments"]], [(2, "ChatGPT"), (2, "Claude")])
+        self.assertEqual(review["tally"], "1 positive, 1 neutral")
+        self.assertEqual(review["not_judged"], 0)
+
+    def test_figures_not_in_the_answer_are_dropped_and_brand_site_is_noted(self):
+        review = av.judge_branded(self.results, self.m, self.client()[0])
+        first, second = review["judgments"]
+        self.assertEqual(first["pricing"], "$30 per user")
+        self.assertEqual(first["claims_to_check"], ["Rated 4.8 on review sites"])
+        self.assertTrue(first["cites_brand_site"])
+        self.assertFalse(second["cites_brand_site"])
+        invented = av.judge_branded(self.results, self.m, self.client(pricing="$99 per user")[0])
+        self.assertEqual(invented["judgments"][0]["pricing"], "")
+        stray = av.judge_branded(self.results, self.m, self.client(summary="Named in 73% of answers.")[0])
+        self.assertEqual(stray["summary"], "Of 2 answers to questions naming Acme Hub: 1 positive, 1 neutral.")
+
+    def test_review_shows_in_report_workbook_and_methodology(self):
+        from openpyxl import load_workbook
+        narrative = av.add_branded_review(self.results, self.m, av.rule_narrative(self.m), self.client()[0], log=lambda line: None)
+        html = av.build_html(self.results, self.m, narrative)
+        self.assertIn("When buyers ask about Acme Hub by name", html)
+        self.assertIn('<span class="chip positive">positive</span>', html)
+        self.assertIn("<i>06</i>Every answer", html)
+        self.assertIn("<i>05</i>Every answer", av.build_html(self.results, self.m, av.rule_narrative(self.m)))
+        self.assertTrue(any("judged by claude-opus-5-5" in note for note in av.methodology(self.results, self.m, narrative)))
+        with tempfile.TemporaryDirectory() as tmp:
+            book = load_workbook(av.write_outputs(self.results, tmp, narrative)["paths"]["workbook"])
+            rows = list(book["Branded answers"].values)
+            self.assertEqual(rows[1][4:7], ("full", "positive", "A credible sales tool."))
+            self.assertEqual(rows[-1][1], "Summary")
+
+    def test_a_failed_judge_leaves_the_narrative_alone(self):
+        broken = types.SimpleNamespace(messages=types.SimpleNamespace(parse=mock.Mock(side_effect=RuntimeError("down"))))
+        lines = []
+        narrative = av.add_branded_review(self.results, self.m, av.rule_narrative(self.m), broken, log=lines.append)
+        self.assertNotIn("branded", narrative)
+        self.assertIn("Judging the branded answers was skipped: down", lines[0])
+        with self.assertRaises(av.EngineError):
+            plain = results_from({}, config(prompts=["Best tools for sales teams?"]))
+            av.judge_branded(plain, av.compute(plain), self.client()[0])
+
+
 class NarrativeTests(unittest.TestCase):
     def setUp(self):
         self.results = results_from(ANSWERS)
@@ -460,7 +537,7 @@ class CommandLineTests(unittest.TestCase):
             status, out, _ = self.run_cli("run", "--config", ROOT / "visibility_config.example.json", "--dry-run", "--env", "none")
         run.assert_not_called()
         self.assertEqual(status, 0)
-        self.assertIn("10 prompts x 3 engines x 1 run(s) = 30 calls, plus 1 call to interpret the answers", out)
+        self.assertIn("10 prompts x 3 engines x 1 run(s) = 30 calls, plus 2 calls to interpret the answers", out)
         self.assertRegex(out, r"ChatGPT .*key found")
         self.assertRegex(out, r"Claude .*ANTHROPIC_API_KEY NOT SET")
 
