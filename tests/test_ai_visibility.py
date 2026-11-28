@@ -632,7 +632,7 @@ class OutputTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             written = av.write_outputs(self.results, tmp)
             book = load_workbook(written["paths"]["workbook"])
-            self.assertEqual(book.sheetnames, ["Summary", "Prompts", "Dimensions", "Responses", "Competitors", "Sources", "Methodology"])
+            self.assertEqual(book.sheetnames, ["Summary", "Prompts", "Dimensions", "Responses", "Competitors", "Sources", "Methodology", "Visibility evidence"])
             responses = list(book["Responses"].values)
             header = list(responses[0])
             self.assertEqual(len(responses), 7)

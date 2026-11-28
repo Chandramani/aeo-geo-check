@@ -13,6 +13,29 @@ It asks four questions and scores each:
 | **Identity:** can an agent tell who is behind the page? | 10 | Organization data with name, URL and links to official profiles (10) |
 | **Catalog:** can an agent read what is for sale, at what price? | 20 | Product data with price, currency and availability (15), identifier, brand, image and description (5) |
 
+
+## Site-wide audits and task evaluations
+
+For bounded multi-page audits, use the new [site audit workflow](docs/site-audits.md):
+
+```sh
+cp site_config.example.json site_config.local.json
+# Set your website and help-center roots in the local config.
+python site_audit.py --config site_config.local.json --output audit_runs/baseline
+```
+
+It preserves response evidence, distinguishes missing/blocked/unknown fetches,
+applies page-type policies, groups template-level recommendations, and supports
+offline snapshot replay and saved-run comparisons. Unknown checks remain unknown;
+readiness weights are heuristics, not citation predictions. The original
+single-page CLI below remains compatible.
+
+`readiness_eval.py` drafts reviewable tasks and evaluates field extraction and
+supporting quotes from captured pages. It requires reviewed, snapshot-pinned
+references before scoring. The visibility tracker also exposes owned-domain
+citation rates, reviewed recommendation coverage and prompt-cluster uncertainty.
+Site profiles, page snapshots and customer-specific task labels stay out of Git.
+
 ## Run it
 
 Python 3.10 or later. The readiness check has no dependencies. The visibility tracker needs two (`requirements-visibility.txt`).
@@ -250,7 +273,7 @@ A brand that appears only in a cited source, and not in the answer text, is not 
 
 **The narrative is then checked by rules.** Every figure the model states must appear in the computed numbers or in an answer. A paragraph containing a figure that can't be found is replaced by a rule-written one, and the methodology note says which. If no model is available, the whole narrative is written by rule and the report still works.
 
-**The report says how sure it is.** With 24 responses, a rate of 29% is consistent with a true rate anywhere from 15% to 49%. The methodology states the range.
+**The report says how sure it is.** Intervals resample prompts, keeping engines and repeated answers to each prompt together. The report states coverage and the limits of the observed sample; narrow bounds do not establish certainty.
 
 ### Which models are asked
 

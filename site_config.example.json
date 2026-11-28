@@ -1,0 +1,10 @@
+{
+  "sites": [
+    {"root": "https://example.com", "role": "marketing"},
+    {"root": "https://help.example.com", "role": "help", "brand_identity_url": "https://example.com"}
+  ],
+  "max_pages_per_site": 20,
+  "max_discovery_requests": 10,
+  "delay_seconds": 0.2,
+  "timeout_seconds": 12
+}

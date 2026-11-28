@@ -6,3 +6,10 @@ visibility_config.json
 visibility_results/
 .idea/
 .venv/
+# Site profiles, captured public pages and customer-specific evaluation labels.
+site_config.local.json
+readiness_tasks.local.json
+readiness_tasks.local.json.review.html
+readiness_predictions.local.json
+readiness_runs/
+audit_runs/

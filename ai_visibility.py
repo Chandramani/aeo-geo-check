@@ -340,7 +340,7 @@ def source_domain(source: dict) -> str:
     return urlparse(source.get("url") or "").netloc.lower().removeprefix("www.")
 
 
-def compute(results: dict) -> dict:
+def _compute_legacy(results: dict) -> dict:
     """Every number in the report, from the stored answers."""
     config = results["config"]
     brand, competitors = config["brand"], config["competitors"]
@@ -449,6 +449,16 @@ def compute(results: dict) -> dict:
 
 # ----------------------------------------------------------------- rule-written text
 
+def compute(results: dict) -> dict:
+    """Legacy counts plus explicit citation evidence and prompt-cluster uncertainty."""
+    from visibility_metrics import enrich
+    metrics = _compute_legacy(results)
+    metrics['visibility_evidence'] = enrich(results, metrics)
+    metrics['interval_method'] = 'prompt_cluster_bootstrap'
+    metrics['interval'] = metrics['visibility_evidence']['prompt_cluster_interval'] or (0.0, 1.0)
+    return metrics
+
+
 def _percent(value: float, digits: int = 1) -> str:
     return f"{value * 100:.{digits}f}%"
 
@@ -516,7 +526,7 @@ def rule_summary(metrics: dict) -> list[str]:
     brand, low_high = metrics["brand"], metrics["interval"]
     points = [f"{brand} was named in {appearance_in_words(metrics)}. That is {_percent(metrics['appearance_rate'])} of answers, "
               f"and it was named first in {metrics['listed_first']}. The questions do not name {brand}. "
-              f"With this sample the true rate plausibly lies between {_percent(low_high[0], 0)} and {_percent(low_high[1], 0)}."]
+              f"Variation across sampled prompts spans {_percent(low_high[0], 0)} to {_percent(low_high[1], 0)}; limited or constant samples do not establish certainty."]
     ranked = sorted(metrics["by_dimension"], key=lambda d: -d["rate"])
     present = [d for d in ranked if d["appeared"]]
     absent = [d["dimension"] for d in ranked if not d["appeared"]]
@@ -838,8 +848,9 @@ def methodology(results: dict, metrics: dict, narrative: dict) -> list[str]:
         + (f"; {_ids(metrics['prompts_excluded'])} excluded because they name {metrics['brand']}." if metrics["prompts_excluded"] else "."),
         "One mention per brand per answer. A brand that appears only in a cited source, and not in the answer text, is not counted.",
         "Named first means the earliest of the tracked brands in the answer text. It is not a verdict on which is best.",
-        f"With {metrics['counted']} responses, the appearance rate of {_percent(metrics['appearance_rate'])} is consistent "
-        f"with a true rate anywhere from {_percent(low, 0)} to {_percent(high, 0)}. Answers vary between runs.",
+        f"Appearance rate {_percent(metrics['appearance_rate'])}; variation across sampled prompts "
+        f"{_percent(low, 0)} to {_percent(high, 0)}. Prompts are resampled with their engines and repeated answers together. "
+        "Few prompts and constant observed outcomes limit what this interval can establish.",
         f"Answers came from each provider's API ({models}) on {results['created'][:10]}. "
         "The consumer apps can answer differently from the APIs.",
         "Zero means no appearance in this sample, not absence everywhere.",
@@ -1115,7 +1126,7 @@ def build_workbook(results: dict, metrics: dict, narrative: dict, path: str | Pa
         *[[f"Named instead {n}", note] for n, note in enumerate(narrative.get("named_instead_notes", []), start=1)],
         ["Counted responses", metrics["counted"]],
         ["Responses naming the brand", metrics["appeared"]], ["AI appearance rate", round(metrics["appearance_rate"], 4)],
-        ["Plausible range, low", round(low, 4)], ["Plausible range, high", round(high, 4)],
+        ["Prompt-cluster range, low", round(low, 4)], ["Prompt-cluster range, high", round(high, 4)],
         ["Times named first", metrics["listed_first"]], ["Missed responses", metrics["missed"]],
         ["Prompts with an appearance", f"{metrics['prompts_with_appearance']} of {metrics['prompts_counted']}"],
         ["Failed requests", metrics["errors"]], ["Positioning gap", narrative["positioning_gap"]],
@@ -1180,6 +1191,16 @@ def build_workbook(results: dict, metrics: dict, narrative: dict, path: str | Pa
           + [["", "", "", "", "", "Note", note] for note in (narrative.get("source_notes") or rule_source_notes(metrics))],
           [34, 16, 18, 26, 22, 34, 110], wrap=(6,))
     sheet("Methodology", ["Note"], [[note] for note in methodology(results, metrics, narrative)], [150], wrap=(0,))
+    evidence = metrics["visibility_evidence"]
+    sheet("Visibility evidence", ["Measure", "Value"], [
+        ["Owned-domain citation rate", evidence["citation_rate"]],
+        ["Completed response coverage", evidence["completion_coverage"]],
+        ["Missing or failed responses", evidence["missing_or_failed"]],
+        ["Distinct unbranded prompts", evidence["distinct_prompts"]],
+        ["Reviewed recommendation rate", evidence["recommendation_rate_reviewed"]],
+        ["Recommendation review coverage", evidence["recommendation_review_coverage"]],
+        *[[f"Cited host: {host}", count] for host, count in evidence["citations_by_exact_host"].items()]
+    ], [48, 36])
     book.save(path)
 
 
@@ -1187,11 +1208,16 @@ def write_outputs(results: dict, out_dir: str | Path, narrative: dict | None = N
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     metrics = compute(results)
+    from audit_snapshot import dump
+    dump(out_dir / "visibility-evidence.json", metrics["visibility_evidence"])
     narrative = narrative or results.get("analysis") or rule_narrative(metrics)
     results["analysis"] = narrative
     paths = {"results": out_dir / "results.json", "report": out_dir / "report.html", "workbook": out_dir / "answers.xlsx"}
     paths["results"].write_text(json.dumps(results, indent=1), encoding="utf-8")
-    paths["report"].write_text(build_html(results, metrics, narrative, sample), encoding="utf-8")
+    from visibility_metrics import html_summary
+    rendered = build_html(results, metrics, narrative, sample)
+    rendered = rendered.replace("</body>", html_summary(metrics["visibility_evidence"]) + "</body>")
+    paths["report"].write_text(rendered, encoding="utf-8")
     try:
         build_workbook(results, metrics, narrative, paths["workbook"])
     except ImportError:
