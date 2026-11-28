@@ -268,7 +268,6 @@ The command exits with status 1 when the appearance rate is below the minimum, s
 
 ### What to know before trusting a number
 
-- **Not run against the live APIs.** The request and response formats were written from each provider's current documentation and are tested against recorded shapes, not real calls. Expect to fix small things on the first real run, and check the first few answers in the workbook.
 - **APIs are not the apps.** The ChatGPT, Claude and Gemini apps can answer differently from their APIs: different system prompts, personalisation, location and search behaviour. This measures the API.
 - **Answers vary.** One run per prompt is a snapshot. Use `runs_per_prompt` of 3 or more before drawing conclusions from small differences.
 - **Name matching is literal.** A brand whose name is a common word ("Dock", "Notion") will match unrelated uses of that word. Check the workbook, and prefer distinctive aliases and domains.
