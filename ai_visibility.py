@@ -1164,11 +1164,13 @@ def build_workbook(results: dict, metrics: dict, narrative: dict, path: str | Pa
             for j in review["judgments"]] + [["", "Summary", "", "", "", "", review["summary"]]],
             [6, 44, 12, 6, 14, 12, 60, 44, 44, 30, 26, 60, 12], wrap=(1, 6, 7, 8, 9, 11))
 
-    sheet("Competitors", ["Brand", "Group", "Responses naming it", "Share of counted responses", "Prompts that name it",
-                          "Responses excluding those prompts", "Counted excluding those prompts"], [
-        [c["name"], c["group"], c["responses"], round(c["rate"], 4), _ids(c["prompts_naming_it"]),
-         c["responses_excluding_those"], c["counted_excluding_those"]]
-        for c in [metrics["brand_row"]] + metrics["competitors"]], [26, 10, 20, 26, 22, 30, 30])
+    def fair_share(c):
+        return c["responses_excluding_those"] / c["counted_excluding_those"] if c["counted_excluding_those"] else 0.0
+    sheet("Competitors", ["Brand", "Group", "Share of answers naming it", "Answers naming it", "Out of",
+                          "Questions left out because they name it", "Answers naming it, all questions", "Share, all questions"], [
+        [c["name"], c["group"], round(fair_share(c), 4), c["responses_excluding_those"], c["counted_excluding_those"],
+         _ids(c["prompts_naming_it"]), c["responses"], round(c["rate"], 4)]
+        for c in sorted([metrics["brand_row"]] + metrics["competitors"], key=lambda c: -fair_share(c))], [26, 10, 26, 18, 10, 38, 30, 20])
 
     sheet("Sources", ["Domain cited", "Tracked as", "Responses citing it", "Of which the brand was missing",
                       "Answers naming the site", "Cited by", "Pages cited most"],
