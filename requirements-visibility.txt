@@ -1,0 +1,3 @@
+# Only for ai_visibility.py. The readiness check (agent_readiness.py) needs nothing.
+anthropic>=1.1
+openpyxl>=3.1

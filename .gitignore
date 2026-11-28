@@ -1,2 +1,6 @@
 __pycache__/
 *.pyc
+# API keys and anything specific to your own brand stay out of the repository.
+.env
+visibility_config.json
+visibility_results/

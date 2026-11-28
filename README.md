@@ -1,6 +1,6 @@
 # agent-readiness-check
 
-Checks whether a web page can be found, quoted and acted on by AI agents.
+Checks whether a web page can be found, quoted and acted on by AI agents, and measures how often AI assistants actually mention a brand.
 
 People now ask an assistant instead of searching, and assistants read, compare and buy on their behalf. A page built only for human visitors and classic search is often invisible or unusable to them. This tool audits a page for generative and answer engine optimization (GEO and AEO) and for agent commerce, and says what to fix first.
 
@@ -15,7 +15,7 @@ It asks four questions and scores each:
 
 ## Run it
 
-Python 3.10 or later. No dependencies.
+Python 3.10 or later. The readiness check has no dependencies. The visibility tracker needs two (`requirements-visibility.txt`).
 
 ```
 python agent_readiness.py https://example.com
@@ -165,6 +165,116 @@ The request carries the crawler's name, which is what sites usually match on. It
 
 `--min-score` makes the command exit with status 1 when any page scores below the threshold, so it can run on a schedule or in a release pipeline and catch a regression, such as a `robots.txt` change that blocks AI search crawlers. `--json` gives the full report for dashboards. With several URLs on one site, `robots.txt`, `llms.txt` and the sitemap are fetched once.
 
+## AI visibility tracker
+
+The readiness check asks whether a page *could* be cited. `ai_visibility.py` asks whether the brand *is*: it puts the questions buyers ask to ChatGPT, Claude and Gemini, keeps every answer, counts where the brand and its competitors appear, and writes a one-page report and a workbook of the answers.
+
+![Sample report](docs/visibility-report-sample.png)
+
+*The sample above uses made-up answers for a made-up brand.*
+
+### Try it without keys
+
+```
+pip install -r requirements-visibility.txt
+python ai_visibility.py demo
+```
+
+That writes a sample report to `visibility_results/demo/`.
+
+### Run it for your brand
+
+1. **Copy the config** and edit it: your brand, competitors, prompts and which assistants to ask.
+
+   ```
+   cp visibility_config.example.json visibility_config.json
+   ```
+
+2. **Add your keys.** Copy `.env.example` to `.env` and fill in the keys for the assistants you use. Both `.env` and `visibility_config.json` are ignored by git. Keys are never read from the config file, and a config that contains one is refused.
+
+   ```
+   cp .env.example .env
+   ```
+
+3. **Check the plan.** This shows how many calls would be made and which keys were found, and calls nothing.
+
+   ```
+   python ai_visibility.py run --dry-run
+   ```
+
+4. **Run it.**
+
+   ```
+   python ai_visibility.py run
+   ```
+
+Each run writes three files to `visibility_results/<brand>-<date>/`:
+
+| File | Contents |
+|---|---|
+| `report.html` | The one-page snapshot, followed by every answer. Print it to PDF from a browser. |
+| `answers.xlsx` | The full text of every answer, with a yes/no column for the brand and for each competitor, plus sheets for prompts, competitors, cited sources and methodology |
+| `results.json` | The raw data. `python ai_visibility.py report --results <file>` rebuilds the report from it without asking again. |
+
+### The config
+
+| Setting | Meaning |
+|---|---|
+| `brand` | Name, other spellings (`aliases`) and `domains`. All three count as a mention in an answer. |
+| `competitors` | Each with a `group`: `leader` for the big names, `peer` for the closely related ones. They get separate charts. |
+| `prompts` | The questions to ask. A prompt that names your brand is asked but left out of the counts, since the answer is bound to mention it. |
+| `engines` | One entry per assistant: `provider` (`openai`, `anthropic` or `google`), `model`, the name of the environment variable holding its key, and whether to use web search |
+| `runs_per_prompt` | Ask each prompt this many times. Answers vary, so more runs give a steadier number at more cost. |
+| `analysis` | The model that interprets the answers. Set `enabled` to `false` to write the report by rule. |
+| `report` | `prepared_by`, `contact`, `confidential`, and how many competitors get a column in the prompt table |
+
+### How it works
+
+**Counting is done by rules.** Whether an answer names a brand, and which brand it names first, are exact string questions. The same answers always give the same numbers, and every number traces to a row in the workbook.
+
+| Number | How it's counted |
+|---|---|
+| AI appearance rate | Counted responses whose answer text names the brand, over all counted responses |
+| Times named first | Responses where the brand is the earliest of the tracked brands in the text |
+| Missed responses | Counted responses that don't name the brand |
+| Competitor mentions | The same count for each competitor, with a second figure that leaves out prompts naming that competitor |
+| Cited sources | Domains the assistants cited, and how often when the brand was missing |
+
+A brand that appears only in a cited source, and not in the answer text, is not counted as a mention.
+
+**Interpretation is done by a model.** How the brand was described, and what the pattern across answers means, need judgment. One call sends every answer and the computed numbers to Claude, which writes the headline, the alert, the three insight paragraphs and a note on each answer.
+
+**The narrative is then checked by rules.** Every figure the model states must appear in the computed numbers or in an answer. A paragraph containing a figure that can't be found is replaced by a rule-written one, and the methodology note says which. If no model is available, the whole narrative is written by rule and the report still works.
+
+**The report says how sure it is.** With 24 responses, a rate of 29% is consistent with a true rate anywhere from 15% to 49%. The methodology states the range.
+
+### Which models are asked
+
+| Assistant | API | Default model | Web search |
+|---|---|---|---|
+| ChatGPT | OpenAI Responses API | `gpt-6.2-astra` | `web_search` tool |
+| Claude | Anthropic Messages API, through the official SDK | `claude-opus-5-5` | `web_search_20260209` tool |
+| Gemini | Google `generateContent` | `gemini-4-hydrogen` | `google_search` grounding |
+
+Change the models in the config. For Claude, server-side refusal fallbacks are on: if a safety classifier declines, the API retries on a fallback model in the same call, and the model that actually answered is recorded with the response.
+
+### Track it over time
+
+```
+python ai_visibility.py run --min-appearance-rate 0.3
+```
+
+The command exits with status 1 when the appearance rate is below the minimum, so a scheduled run can raise an alarm. Keep the dated result folders to compare runs.
+
+### What to know before trusting a number
+
+- **Not run against the live APIs.** The request and response formats were written from each provider's current documentation and are tested against recorded shapes, not real calls. Expect to fix small things on the first real run, and check the first few answers in the workbook.
+- **APIs are not the apps.** The ChatGPT, Claude and Gemini apps can answer differently from their APIs: different system prompts, personalisation, location and search behaviour. This measures the API.
+- **Answers vary.** One run per prompt is a snapshot. Use `runs_per_prompt` of 3 or more before drawing conclusions from small differences.
+- **Name matching is literal.** A brand whose name is a common word ("Dock", "Notion") will match unrelated uses of that word. Check the workbook, and prefer distinctive aliases and domains.
+- **Being named is not being recommended.** The count says the brand appeared. The model's note on each answer says how it was described, and that note is a judgment, not a count.
+- **It costs money.** Each prompt on each engine is a paid call, most with web search. Ten prompts on three engines is 30 calls plus one to interpret them. `--dry-run` shows the plan, and `--max-calls` (200 by default) refuses a bigger run.
+
 ## Design choices
 
 **Fixed rules, no model.** Every check is deterministic, so the same page always gets the same score and a failure points to one specific thing to fix. A model would add cost and variation without making these checks better.
@@ -190,7 +300,7 @@ The request carries the crawler's name, which is what sites usually match on. It
 - The per-assistant rows say whether a page can be crawled and what it is served. They don't say whether the assistant will cite it. Assistants also draw on other search indexes that their documentation doesn't fully list.
 - The per-assistant fetch has the same weakness as `--as`: it sends the crawler's name from an ordinary address, so a site that verifies crawlers by address serves it the ordinary page.
 
-- It measures readiness, not results. It doesn't ask any assistant whether the brand is cited or recommended.
+- The readiness check measures readiness, not results. To measure results, use the [AI visibility tracker](#ai-visibility-tracker).
 - It doesn't check whether an agent can complete a purchase: no checkout, cart or agent payment protocol is tested.
 - It reads one page at a time and doesn't crawl. Organization data that only appears on the home page won't be found on a product page.
 - The heading, question, direct-answer and evidence checks are heuristics about shape. They can't tell a good answer from a bad one, a relevant figure from a phone number, or a real source from any other outside link.
