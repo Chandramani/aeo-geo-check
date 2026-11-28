@@ -576,6 +576,12 @@ Sections:
 - positioning_gap: 2 to 3 sentences on which kinds of question the brand is absent from and where it is strongest. Use the dimension counts when they are given.
 - competitor_proof: 2 to 3 sentences on which competitors appear most, including the figures that exclude prompts naming them.
 - peer_signal: 2 to 3 sentences on how the engines differ, where the brand is named first, and how it is described (including pricing if answers state it).
+- products_named: one entry per counted prompt, listing up to 8 products or vendors the answers to that prompt recommend
+  or shortlist, most prominent first. Include products that are not tracked competitors. Use each product's name exactly
+  as the answers write it. Leave out {brand} itself, and leave out review sites and other sources.
+- products_notes: 2 to 4 one-sentence observations about who is named instead of {brand}: for example which kinds of
+  question go to specialist tools, where no tracked competitor is named, and any notable claim about a competitor
+  (such as an acquisition or merger) that an answer makes and that should be checked before it is repeated.
 - response_notes: one entry per counted response, with how the brand was described in a few words (or "not mentioned") and whether it was recommended.
 
 COMPUTED COUNTS
@@ -597,8 +603,14 @@ def analyze(results: dict, metrics: dict, client=None) -> dict:
         how_described: str
         recommendation: Literal["recommended", "mentioned", "not_mentioned"]
 
+    class PromptProducts(BaseModel):
+        prompt_id: int
+        products: list[str]
+
     class Narrative(BaseModel):
         summary: list[str]
+        products_named: list[PromptProducts]
+        products_notes: list[str]
         headline: str
         alert: str
         positioning_gap: str
@@ -633,6 +645,8 @@ def analyze(results: dict, metrics: dict, client=None) -> dict:
         if strays:
             replaced.append({"section": field, "figures": strays, "model_text": narrative[field]})
             narrative[field] = fallback[field]
+    narrative["named_instead"] = _named_instead(narrative.pop("products_named"), counted, metrics)
+    narrative["named_instead_notes"] = [note for note in narrative.pop("products_notes") if not unverified_figures(note, allowed)]
     strays = sorted({figure for point in narrative["summary"] for figure in unverified_figures(point, allowed)})
     if strays or not narrative["summary"]:
         replaced.append({"section": "summary", "figures": strays, "model_text": " ".join(narrative["summary"])})
@@ -734,6 +748,23 @@ def judge_branded(results: dict, metrics: dict, client=None) -> dict:
     return {"summary": summary, "tally": tally, "judgments": judgments, "not_judged": len(known), "model": response.model}
 
 
+def _named_instead(listed: list[dict], counted: list[dict], metrics: dict) -> list[dict]:
+    """Keep only products that an answer to that prompt really names, with how many of its answers name each."""
+    brand = _pattern([metrics["brand"]])
+    by_prompt = {}
+    for item in listed:
+        texts = [row["text"] for row in counted if row["prompt_id"] == item["prompt_id"]]
+        products = by_prompt.setdefault(item["prompt_id"], {})
+        for name in dict.fromkeys(n.strip() for n in item["products"] if n.strip()):
+            pattern = _pattern([name])
+            hits = sum(1 for text in texts if pattern.search(text))
+            if hits and not brand.search(name) and name.lower() not in {k.lower() for k in products}:
+                products[name] = hits
+    return [{"prompt_id": number, "answers": sum(1 for row in counted if row["prompt_id"] == number),
+             "products": [{"name": name, "answers": hits} for name, hits in sorted(products.items(), key=lambda kv: -kv[1])]}
+            for number, products in sorted(by_prompt.items()) if products]
+
+
 def rule_narrative(metrics: dict, reason: str = "") -> dict:
     return {"summary": rule_summary(metrics), "headline": rule_headline(metrics), "alert": rule_alert(metrics), **rule_insights(metrics),
             "response_notes": [], "source": "rules", "model": "", "replaced": [], "reason": reason}
@@ -803,6 +834,7 @@ table{width:100%;border-collapse:collapse;font-size:12px}th{background:var(--ink
 th.e,td.e{text-align:center;width:74px}th.c{background:#3a4a66}td.c{color:var(--muted);font-variant-numeric:tabular-nums}td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}tr:nth-child(even) td{background:#fafbfd}
 .num{display:inline-block;width:18px;height:18px;line-height:18px;border-radius:50%;background:var(--bad);color:#fff;font-size:10px;text-align:center}
 .num.x{background:#7c8798}
+ul.notes{margin:10px 0 0;padding-left:18px;font-size:12px}ul.notes li{margin:3px 0}
 .summary{border:1px solid var(--line);border-left:4px solid #16233a;border-radius:8px;padding:12px 16px;margin-top:12px}
 .summary b{font-size:11px;letter-spacing:.06em;text-transform:uppercase}.summary ol{margin:6px 0 0;padding-left:20px}.summary li{margin:3px 0}
 .judge{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-top:10px;break-inside:avoid}
@@ -911,6 +943,26 @@ def build_html(results: dict, metrics: dict, narrative: dict, sample: bool = Fal
                   f'{f" · {esc(review['tally'])}" if review.get("tally") else ""}</span></h2>'
                   f'<div class="card"><p class="js">{esc(review["summary"])}</p>{questions}</div>{"".join(cards)}')
 
+    instead = ""
+    if narrative.get("named_instead"):
+        by_id = {p["id"]: p for p in metrics["prompts"]}
+        lines = []
+        for item in narrative["named_instead"]:
+            prompt = by_id.get(item["prompt_id"])
+            if not prompt or prompt["branded"]:
+                continue
+            hits = sum(c["mentioned"] for c in prompt["cells"].values())
+            names = ", ".join(f'{esc(x["name"])}{f" ({x['answers']})" if item["answers"] > 1 else ""}' for x in item["products"])
+            lines.append(f'<tr><td><span class="num">{prompt["id"]}</span></td><td>{esc(prompt["dimension"] or prompt["text"][:60])}</td>'
+                         f'<td class="e"><span class="{"m" if hits else "nm"}">{hits} of {prompt["answers"]}</span></td><td>{names}</td></tr>')
+        notes = "".join(f"<li>{esc(note)}</li>" for note in narrative.get("named_instead_notes", []))
+        instead = (f'<div class="card" style="margin-top:14px"><h3>Who the assistants named instead</h3>'
+                   f'<p>Products the answers to each prompt recommend, with the number of that prompt\'s answers naming each. '
+                   f'Includes products that are not tracked competitors.</p>'
+                   f'<table><tr><th style="width:38px">No.</th><th style="width:150px">Kind of question</th>'
+                   f'<th class="e" style="width:90px">{esc(brand)}</th><th>Products named in the answers</th></tr>{"".join(lines)}</table>'
+                   f'{f"<ul class=notes>{notes}</ul>" if notes else ""}</div>')
+
     prepared = esc(report.get("prepared_by", ""))
     contact = esc(report.get("contact", ""))
     engine_line = " · ".join(esc(e) for e in engines)
@@ -937,6 +989,8 @@ def build_html(results: dict, metrics: dict, narrative: dict, sample: bool = Fal
 <h2><i>02</i>Competitor landscape<span>Brand mentions across unbranded prompts</span></h2>
 <div class="{'two' if peers else ''}"><div class="card"><h3>Competitor mentions</h3><p>Responses naming each brand (out of {metrics["counted"]})</p>{leader_bars}</div>
 {f'<div class="card"><h3>Closely related competitor visibility</h3><p>Share of the {metrics["counted"]} responses naming each brand</p>{peer_bars}</div>' if peers else ''}</div>
+
+{instead}
 
 <h2><i>03</i>Customer prompts tested<span>{esc(brand)} per engine: M = mentioned, NM = not mentioned{" · competitors: answers naming them" if top else ""}</span></h2>
 <table><tr><th style="width:38px">No.</th><th>Customer search prompt</th>{"".join(f'<th class="e">{esc(e)}</th>' for e in engines)}{"".join(f'<th class="e c">{esc(name)}</th>' for name in top)}</tr>
@@ -988,6 +1042,7 @@ def build_workbook(results: dict, metrics: dict, narrative: dict, path: str | Pa
         ["Brand", metrics["brand"]], ["Date", results["created"][:10]], ["Headline", narrative["headline"]],
         ["Alert", narrative["alert"]],
         *[[f"Summary {n}", point] for n, point in enumerate(narrative.get("summary") or rule_summary(metrics), start=1)],
+        *[[f"Named instead {n}", note] for n, note in enumerate(narrative.get("named_instead_notes", []), start=1)],
         ["Counted responses", metrics["counted"]],
         ["Responses naming the brand", metrics["appeared"]], ["AI appearance rate", round(metrics["appearance_rate"], 4)],
         ["Plausible range, low", round(low, 4)], ["Plausible range, high", round(high, 4)],
@@ -999,14 +1054,17 @@ def build_workbook(results: dict, metrics: dict, narrative: dict, path: str | Pa
 
     engines = metrics["engines"]
     rivals = [c["name"] for c in metrics["competitors"]]   # every competitor gets a column, most-mentioned first
+    named_instead = {item["prompt_id"]: item["products"] for item in narrative.get("named_instead", [])}
     sheet("Prompts", ["No.", "Prompt", "Dimension", "Counted", *[f"{metrics['brand']} on {e}" for e in engines],
-                      *[f"{name}: answers naming it" for name in rivals]], [
+                      *[f"{name}: answers naming it" for name in rivals], "Products named in the answers"], [
         [p["id"], p["text"], p["dimension"], "no, names the brand" if p["branded"] else "yes",
          *[("" if p["branded"] else ("no answer" if not p["cells"][e]["answers"] else
             ("M" if p["cells"][e]["mentioned"] else "NM") if metrics["runs_per_prompt"] == 1 else
             f"{p['cells'][e]['mentioned']}/{p['cells'][e]['answers']}")) for e in engines],
-         *[("" if p["branded"] or not p["answers"] else f"{p['named'][name]}/{p['answers']}") for name in rivals]]
-        for p in metrics["prompts"]], [6, 90, 24, 20, *[16] * len(engines), *[18] * len(rivals)], wrap=(1,))
+         *[("" if p["branded"] or not p["answers"] else f"{p['named'][name]}/{p['answers']}") for name in rivals],
+         ", ".join(f"{x['name']} ({x['answers']})" for x in named_instead.get(p["id"], []))]
+        for p in metrics["prompts"]], [6, 90, 24, 20, *[16] * len(engines), *[18] * len(rivals), 80],
+        wrap=(1, 4 + len(engines) + len(rivals)))
     sheet("Dimensions", ["Kind of question", "Prompts", "Counted responses", f"Responses naming {metrics['brand']}", "Appearance rate"],
           [[d["dimension"], _ids(d["prompts"]), d["counted"], d["appeared"], round(d["rate"], 4)]
            for d in sorted(metrics["by_dimension"], key=lambda d: d["rate"])], [34, 30, 20, 30, 18])
@@ -1154,7 +1212,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "report":
             load_env(args.env)
             results = json.loads(Path(args.results).read_text(encoding="utf-8"))
-            narrative = interpret(results, compute(results)) if args.analysis else None
+            kept = None if args.judge else (results.get("analysis") or {}).get("branded")
+            narrative = interpret(results, compute(results), branded=kept) if args.analysis else None
             if args.merge:
                 review = (results.get("analysis") or {}).get("branded")
                 extra = json.loads(Path(args.merge).read_text(encoding="utf-8"))

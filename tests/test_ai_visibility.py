@@ -272,6 +272,36 @@ class MergeAndSummaryTests(unittest.TestCase):
         self.assertEqual(av.analyze(results, metrics, kept)["summary"][1], "Bigco appears in 4 of 4.")
 
 
+class NamedInsteadTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = config(prompts=[{"text": "Best role-play tools?", "dimension": "Role-play"}, "Best tools for sales teams?"])
+        self.results = results_from({(1, "ChatGPT"): "Try Hyperbound or Yoodli.", (1, "Claude"): "Hyperbound, then Bigco.",
+                                     (2, "ChatGPT"): "Acme Hub.", (2, "Claude"): "Bigco."}, self.cfg)
+        self.m = av.compute(self.results)
+        client, _ = NarrativeTests.fake_client(
+            self, products_named=[{"prompt_id": 1, "products": ["Yoodli", "Hyperbound", "Invented Tool", "Acme Hub", "hyperbound"]},
+                                  {"prompt_id": 2, "products": ["Bigco", "Hyperbound"]}],
+            products_notes=["Role-play answers go to specialists.", "Named in 87% of answers."])
+        self.narrative = av.analyze(self.results, self.m, client)
+
+    def test_only_products_the_answers_name_are_kept_with_counts(self):
+        self.assertEqual(self.narrative["named_instead"], [
+            {"prompt_id": 1, "answers": 2, "products": [{"name": "Hyperbound", "answers": 2}, {"name": "Yoodli", "answers": 1}]},
+            {"prompt_id": 2, "answers": 2, "products": [{"name": "Bigco", "answers": 1}]}])
+        self.assertEqual(self.narrative["named_instead_notes"], ["Role-play answers go to specialists."])
+
+    def test_it_shows_in_the_report_and_workbook(self):
+        from openpyxl import load_workbook
+        html = av.build_html(self.results, self.m, self.narrative)
+        self.assertIn("Who the assistants named instead", html)
+        self.assertIn("Hyperbound (2), Yoodli (1)", html)
+        self.assertNotIn("Who the assistants named instead", av.build_html(self.results, self.m, av.rule_narrative(self.m)))
+        with tempfile.TemporaryDirectory() as tmp:
+            book = load_workbook(av.write_outputs(self.results, tmp, self.narrative)["paths"]["workbook"])
+            self.assertEqual(list(book["Prompts"].values)[1][-1], "Hyperbound (2), Yoodli (1)")
+            self.assertIn(("Named instead 1", "Role-play answers go to specialists."), list(book["Summary"].values))
+
+
 class BrandedJudgeTests(unittest.TestCase):
     def setUp(self):
         self.cfg = config(prompts=["Best tools for sales teams?", "What is Acme Hub and what does it cost?"])
@@ -372,6 +402,7 @@ class NarrativeTests(unittest.TestCase):
 
     def fake_client(self, **fields):
         narrative = {"summary": ["Acme Hub appears in 2 of 4 answers.", "Bigco appears in 4 of 4."],
+                     "products_named": [], "products_notes": [],
                      "headline": "Acme Hub appears in 2 of 4 answers.", "alert": "Bigco appears in 4 of 4.",
                      "positioning_gap": "Present on Q1 and Q2 on ChatGPT only.",
                      "competitor_proof": "Bigco leads with 4 of 4.", "peer_signal": "Claude never names it.",
@@ -560,8 +591,9 @@ class OutputTests(unittest.TestCase):
             self.assertEqual(row["Brands named, in order"], "Bigco, Rival One, Acme Hub")
             prompts = list(book["Prompts"].values)
             self.assertEqual(prompts[0][4:], ("Acme Hub on ChatGPT", "Acme Hub on Claude", "Bigco: answers naming it",
-                                              "Rival One: answers naming it", "Nearby: answers naming it"))
-            self.assertEqual(prompts[1][4:], ("M", "NM", "2/2", "1/2", "1/2"))
+                                              "Rival One: answers naming it", "Nearby: answers naming it",
+                                              "Products named in the answers"))
+            self.assertEqual(prompts[1][4:9], ("M", "NM", "2/2", "1/2", "1/2"))
             self.assertEqual(prompts[3][3], "no, names the brand")
             saved = json.loads(Path(written["paths"]["results"]).read_text())
             self.assertEqual(saved["analysis"]["source"], "rules")

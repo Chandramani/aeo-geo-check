@@ -244,6 +244,8 @@ A brand that appears only in a cited source, and not in the answer text, is not 
 
 **Branded answers are judged, not counted.** A prompt that names your brand tells you nothing about visibility, but its answers are what a buyer reads when they look you up. A second call judges each of those answers: whether the assistant knows the brand, the impression it leaves, the strengths and concerns it states, the price it quotes, the products it steers the buyer to, and the factual claims worth checking. The model can't tell whether a claim is true, so claims are listed for you to confirm. A price or figure the judge quotes that isn't in the answer is dropped. The report shows this as "When buyers ask about the brand by name", and the workbook has a `Branded answers` sheet.
 
+**Who is named instead.** The interpretation also lists, per prompt, the products the answers recommend, including ones you don't track as competitors. Each name is kept only if an answer to that prompt contains it, and the count beside it is computed from the answers.
+
 **Interpretation is done by a model.** How the brand was described, and what the pattern across answers means, need judgment. One call sends every answer and the computed numbers to Claude, which writes the headline, the alert, the three insight paragraphs and a note on each answer.
 
 **The narrative is then checked by rules.** Every figure the model states must appear in the computed numbers or in an answer. A paragraph containing a figure that can't be found is replaced by a rule-written one, and the methodology note says which. If no model is available, the whole narrative is written by rule and the report still works.
