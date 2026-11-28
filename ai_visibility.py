@@ -157,6 +157,27 @@ def select_prompts(config: dict, spec: str) -> dict:
     return config
 
 
+def merge_results(base: dict, extra: dict) -> dict:
+    """Add another run's prompts and answers to a saved run. A prompt asked in both takes the newer answers."""
+    if base["config"]["brand"]["name"] != extra["config"]["brand"]["name"]:
+        raise ConfigError("The two result files are for different brands.")
+    if [e["label"] for e in base["config"]["engines"]] != [e["label"] for e in extra["config"]["engines"]]:
+        raise ConfigError("The two result files asked different engines, so their answers can't be counted together.")
+    prompts = {p["id"]: p for p in base["config"]["prompts"]}
+    for prompt in extra["config"]["prompts"]:
+        clash = prompts.get(prompt["id"])
+        if clash and clash["text"] != prompt["text"]:
+            raise ConfigError(f"Prompt {prompt['id']} is a different question in the two files.")
+        prompts[prompt["id"]] = prompt
+    added = {p["id"] for p in extra["config"]["prompts"]}
+    base["config"]["prompts"] = [prompts[number] for number in sorted(prompts)]
+    base["responses"] = sorted([r for r in base["responses"] if r["prompt_id"] not in added] + extra["responses"],
+                               key=lambda r: r["prompt_id"])      # stable, so the engine order within a prompt is kept
+    base.setdefault("merged", []).append({"prompts": sorted(added), "asked": extra["created"]})
+    base["analysis"] = None        # it described the answers before the merge
+    return base
+
+
 def planned_calls(config: dict) -> int:
     return len(config["prompts"]) * len(config["engines"]) * int(config["runs_per_prompt"])
 
@@ -465,6 +486,29 @@ def rule_insights(metrics: dict) -> dict:
     return {"positioning_gap": gap, "competitor_proof": proof, "peer_signal": signal}
 
 
+def rule_summary(metrics: dict) -> list[str]:
+    """The executive summary written from the counts alone."""
+    brand, low_high = metrics["brand"], metrics["interval"]
+    points = [f"{brand} was named in {metrics['appeared']} of {metrics['counted']} answers ({_percent(metrics['appearance_rate'])}) "
+              f"to {metrics['prompts_counted']} questions that do not name it, and named first in {metrics['listed_first']}. "
+              f"With this sample the true rate plausibly lies between {_percent(low_high[0], 0)} and {_percent(low_high[1], 0)}."]
+    ranked = sorted(metrics["by_dimension"], key=lambda d: -d["rate"])
+    present = [d for d in ranked if d["appeared"]]
+    absent = [d["dimension"] for d in ranked if not d["appeared"]]
+    if present:
+        points.append("It appears on " + "; ".join(f"{d['dimension']} ({d['appeared']} of {d['counted']})" for d in present) + ".")
+    if absent:
+        points.append(f"It is absent from every answer on {len(absent)} of {len(ranked)} kinds of question: {', '.join(absent)}.")
+    if metrics["competitors"]:
+        top = sorted(metrics["competitors"], key=lambda c: -c["responses"])[:3]
+        points.append("The same answers name " + ", ".join(f"{c['name']} in {c['responses']}" for c in top) + f" of {metrics['counted']}.")
+    points.append("By assistant: " + ", ".join(f"{label} {e['appeared']} of {e['counted']}" for label, e in metrics["by_engine"].items()) + ".")
+    if metrics["sources"]:
+        points.append("Most cited sources: " + ", ".join(f"{x['domain']} ({x['responses']})" for x in metrics["sources"][:4])
+                      + f". The brand's own site was cited in {metrics['brand_domain_cited']} counted answers.")
+    return points
+
+
 def facts(metrics: dict) -> str:
     """The computed numbers as text: what the model is given, and what its figures are checked against."""
     lines = [f"Brand: {metrics['brand']}",
@@ -486,6 +530,10 @@ def facts(metrics: dict) -> str:
     for d in metrics["by_dimension"]:
         lines.append(f"Dimension \"{d['dimension']}\" ({_ids(d['prompts'])}): brand in {d['appeared']} of {d['counted']} "
                      f"responses ({_percent(d['rate'], 0)})")
+    for source in metrics["sources"][:8]:
+        lines.append(f"Source {source['domain']}: cited in {source['responses']} counted responses, "
+                     f"{source['when_brand_missing']} of them not naming the brand")
+    lines.append(f"Counted responses citing the brand's own site: {metrics['brand_domain_cited']}")
     for p in metrics["prompts"]:
         cells = ", ".join(f"{label} {'M' if c['mentioned'] else 'NM'}" for label, c in p["cells"].items())
         kind = f" [{p['dimension']}]" if p["dimension"] else ""
@@ -519,6 +567,10 @@ Rules:
 - If the answers support no clear point for a section, say what was observed in one sentence.
 
 Sections:
+- summary: 5 to 7 takeaways for an executive who reads nothing else, one sentence each, most important first. Cover the
+  overall appearance rate, where the brand does appear, the kinds of question it is absent from, which products the
+  assistants name instead (including products that are not tracked competitors, when the answers show them), how the
+  engines differ, and which sources the assistants cite. Findings only: no recommendations.
 - headline: one sentence, the single most important finding, under 90 characters.
 - alert: one sentence with the key count for the brand against the leading competitors.
 - positioning_gap: 2 to 3 sentences on which kinds of question the brand is absent from and where it is strongest. Use the dimension counts when they are given.
@@ -546,6 +598,7 @@ def analyze(results: dict, metrics: dict, client=None) -> dict:
         recommendation: Literal["recommended", "mentioned", "not_mentioned"]
 
     class Narrative(BaseModel):
+        summary: list[str]
         headline: str
         alert: str
         positioning_gap: str
@@ -580,6 +633,10 @@ def analyze(results: dict, metrics: dict, client=None) -> dict:
         if strays:
             replaced.append({"section": field, "figures": strays, "model_text": narrative[field]})
             narrative[field] = fallback[field]
+    strays = sorted({figure for point in narrative["summary"] for figure in unverified_figures(point, allowed)})
+    if strays or not narrative["summary"]:
+        replaced.append({"section": "summary", "figures": strays, "model_text": " ".join(narrative["summary"])})
+        narrative["summary"] = rule_summary(metrics)
     narrative.update(source="model", model=response.model, replaced=replaced)
     return narrative
 
@@ -678,7 +735,7 @@ def judge_branded(results: dict, metrics: dict, client=None) -> dict:
 
 
 def rule_narrative(metrics: dict, reason: str = "") -> dict:
-    return {"headline": rule_headline(metrics), "alert": rule_alert(metrics), **rule_insights(metrics),
+    return {"summary": rule_summary(metrics), "headline": rule_headline(metrics), "alert": rule_alert(metrics), **rule_insights(metrics),
             "response_notes": [], "source": "rules", "model": "", "replaced": [], "reason": reason}
 
 
@@ -711,6 +768,9 @@ def methodology(results: dict, metrics: dict, narrative: dict) -> list[str]:
     else:
         notes.append("Counts and text are computed by rules. No model interpreted the answers"
                      + (f" ({narrative['reason']})." if narrative.get("reason") else "."))
+    for item in results.get("merged", []):
+        notes.append(f"{_ids(item['prompts'])} {'was' if len(item['prompts']) == 1 else 'were'} asked separately on "
+                     f"{item['asked'][:10]} and merged into this report.")
     if narrative.get("branded"):
         review = narrative["branded"]
         notes.append(f"Answers to prompts naming {metrics['brand']} were judged by {review['model']} from the answer text alone. "
@@ -743,6 +803,8 @@ table{width:100%;border-collapse:collapse;font-size:12px}th{background:var(--ink
 th.e,td.e{text-align:center;width:74px}th.c{background:#3a4a66}td.c{color:var(--muted);font-variant-numeric:tabular-nums}td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}tr:nth-child(even) td{background:#fafbfd}
 .num{display:inline-block;width:18px;height:18px;line-height:18px;border-radius:50%;background:var(--bad);color:#fff;font-size:10px;text-align:center}
 .num.x{background:#7c8798}
+.summary{border:1px solid var(--line);border-left:4px solid #16233a;border-radius:8px;padding:12px 16px;margin-top:12px}
+.summary b{font-size:11px;letter-spacing:.06em;text-transform:uppercase}.summary ol{margin:6px 0 0;padding-left:20px}.summary li{margin:3px 0}
 .judge{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-top:10px;break-inside:avoid}
 .jh{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.jv{margin:6px 0 8px}.js{font-size:13px!important;color:var(--ink)!important}
 .jq{display:flex;gap:8px;align-items:baseline;font-size:12px;margin-top:4px}
@@ -861,6 +923,7 @@ def build_html(results: dict, metrics: dict, narrative: dict, sample: bool = Fal
 <div class="sub">{esc(brand)} &nbsp;|&nbsp; {engine_line} &nbsp;|&nbsp; AI brand visibility snapshot</div>
 {'<div class="sample">Sample data. These answers were written for the demo and are not real measurements.</div>' if sample else ''}
 <div class="alert"><b>Visibility alert</b>{esc(narrative["alert"])}</div>
+<div class="summary"><b>Summary</b><ol>{"".join(f"<li>{esc(point)}</li>" for point in (narrative.get("summary") or rule_summary(metrics)))}</ol></div>
 
 <h2><i>01</i>AI visibility snapshot<span>{metrics["prompts_counted"]} unbranded prompts × {len(engines)} AI platforms{f" × {runs} runs" if runs > 1 else ""} ({metrics["counted"]} responses)</span></h2>
 <div class="tiles">
@@ -923,7 +986,9 @@ def build_workbook(results: dict, metrics: dict, narrative: dict, path: str | Pa
     low, high = metrics["interval"]
     sheet("Summary", ["Measure", "Value"], [
         ["Brand", metrics["brand"]], ["Date", results["created"][:10]], ["Headline", narrative["headline"]],
-        ["Alert", narrative["alert"]], ["Counted responses", metrics["counted"]],
+        ["Alert", narrative["alert"]],
+        *[[f"Summary {n}", point] for n, point in enumerate(narrative.get("summary") or rule_summary(metrics), start=1)],
+        ["Counted responses", metrics["counted"]],
         ["Responses naming the brand", metrics["appeared"]], ["AI appearance rate", round(metrics["appearance_rate"], 4)],
         ["Plausible range, low", round(low, 4)], ["Plausible range, high", round(high, 4)],
         ["Times named first", metrics["listed_first"]], ["Missed responses", metrics["missed"]],
@@ -999,7 +1064,7 @@ def write_outputs(results: dict, out_dir: str | Path, narrative: dict | None = N
     return {"paths": paths, "metrics": metrics, "narrative": narrative}
 
 
-def interpret(results: dict, metrics: dict, enabled: bool = True, client=None, log=print) -> dict:
+def interpret(results: dict, metrics: dict, enabled: bool = True, client=None, log=print, branded: dict | None = None) -> dict:
     """The narrative: from a model when one is available, otherwise from rules. Never raises."""
     if not enabled or not results["config"].get("analysis", {}).get("enabled", True):
         return rule_narrative(metrics, "interpretation was turned off")
@@ -1010,6 +1075,9 @@ def interpret(results: dict, metrics: dict, enabled: bool = True, client=None, l
     except Exception as error:
         log(f"Interpretation by a model was skipped: {error}")
         return rule_narrative(metrics, str(error)[:160])
+    if branded:
+        narrative["branded"] = branded      # those answers have not changed, so the judgment stands
+        return narrative
     return add_branded_review(results, metrics, narrative, client, log)
 
 
@@ -1072,6 +1140,8 @@ def main(argv: list[str] | None = None) -> int:
     rebuild.add_argument("--results", required=True)
     rebuild.add_argument("--env", default=".env")
     rebuild.add_argument("--analysis", action="store_true", help="interpret the saved answers again with a model")
+    rebuild.add_argument("--merge", default="", help="another results.json to add to this one: its prompts and answers "
+                         "join the report, which is then interpreted again")
     rebuild.add_argument("--judge", action="store_true",
                          help="judge the saved answers to prompts naming the brand, keeping the rest of the report")
     demo = commands.add_parser("demo", help="write a sample report from made-up answers")
@@ -1085,7 +1155,14 @@ def main(argv: list[str] | None = None) -> int:
             load_env(args.env)
             results = json.loads(Path(args.results).read_text(encoding="utf-8"))
             narrative = interpret(results, compute(results)) if args.analysis else None
-            if args.judge and not args.analysis:
+            if args.merge:
+                review = (results.get("analysis") or {}).get("branded")
+                extra = json.loads(Path(args.merge).read_text(encoding="utf-8"))
+                results = merge_results(results, extra)
+                metrics = compute(results)
+                rejudge = any(p["branded"] for p in metrics["prompts"] if p["id"] in results["merged"][-1]["prompts"])
+                narrative = interpret(results, metrics, branded=None if rejudge else review)
+            elif args.judge and not args.analysis:
                 metrics = compute(results)
                 narrative = add_branded_review(results, metrics, results.get("analysis") or rule_narrative(metrics))
             written = write_outputs(results, Path(args.results).parent, narrative)

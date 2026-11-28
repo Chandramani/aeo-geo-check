@@ -218,6 +218,60 @@ class DimensionTests(unittest.TestCase):
             config(prompts=["Best tools?", {"text": "  "}])
 
 
+class MergeAndSummaryTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = config(prompts=[{"text": "Best tools for sales teams?", "dimension": "Category"},
+                                   {"text": "Best role-play tools?", "dimension": "Role-play"}])
+        self.base = results_from({(1, "ChatGPT"): "Acme Hub and Bigco.", (1, "Claude"): "Bigco."}, av.select_prompts(config(prompts=self.cfg["prompts"]), "1"))
+        self.extra = results_from({(2, "ChatGPT"): "Rival One.", (2, "Claude"): "Bigco."}, av.select_prompts(config(prompts=self.cfg["prompts"]), "2"))
+
+    def test_merge_adds_prompts_and_answers_and_drops_the_old_narrative(self):
+        self.base["analysis"] = {"headline": "stale"}
+        merged = av.merge_results(self.base, self.extra)
+        self.assertEqual([p["id"] for p in merged["config"]["prompts"]], [1, 2])
+        self.assertEqual([(r["prompt_id"], r["engine"]) for r in merged["responses"]],
+                         [(1, "ChatGPT"), (1, "Claude"), (2, "ChatGPT"), (2, "Claude")])
+        self.assertIsNone(merged["analysis"])
+        metrics = av.compute(merged)
+        self.assertEqual((metrics["appeared"], metrics["counted"]), (1, 4))
+        self.assertTrue(any("Q2 was asked separately" in note for note in av.methodology(merged, metrics, av.rule_narrative(metrics))))
+        again = av.merge_results(merged, self.extra)        # the same prompt again replaces, never doubles
+        self.assertEqual(len(again["responses"]), 4)
+
+    def test_merge_refuses_mismatched_files(self):
+        other = results_from({}, config(prompts=["Something else?"]))
+        with self.assertRaises(av.ConfigError):
+            av.merge_results(self.base, other)               # prompt 1 is a different question
+        other = results_from({}, config(brand={"name": "Other Co", "aliases": [], "domains": []}, prompts=["Best role-play tools?"]))
+        with self.assertRaises(av.ConfigError):
+            av.merge_results(self.base, other)
+
+    def test_summary_is_written_by_rule_and_shown(self):
+        from openpyxl import load_workbook
+        merged = av.merge_results(self.base, self.extra)
+        metrics = av.compute(merged)
+        points = av.rule_summary(metrics)
+        self.assertIn("Acme Hub was named in 1 of 4 answers (25.0%) to 2 questions that do not name it", points[0])
+        self.assertIn("It appears on Category (1 of 2).", points)
+        self.assertIn("It is absent from every answer on 1 of 2 kinds of question: Role-play.", points)
+        narrative = av.rule_narrative(metrics)
+        self.assertIn('<div class="summary"><b>Summary</b><ol><li>Acme Hub was named in 1 of 4', av.build_html(merged, metrics, narrative))
+        with tempfile.TemporaryDirectory() as tmp:
+            rows = list(load_workbook(av.write_outputs(merged, tmp, narrative)["paths"]["workbook"])["Summary"].values)
+            self.assertEqual(rows[5][0], "Summary 1")
+            self.assertEqual(rows[5][1], points[0])
+
+    def test_a_model_summary_with_an_invented_figure_is_replaced(self):
+        results = results_from(ANSWERS)
+        metrics = av.compute(results)
+        client, _ = NarrativeTests.fake_client(self, summary=["Acme Hub appears in 91% of answers."])
+        narrative = av.analyze(results, metrics, client)
+        self.assertEqual(narrative["summary"], av.rule_summary(metrics))
+        self.assertEqual(narrative["replaced"][0]["section"], "summary")
+        kept, _ = NarrativeTests.fake_client(self)
+        self.assertEqual(av.analyze(results, metrics, kept)["summary"][1], "Bigco appears in 4 of 4.")
+
+
 class BrandedJudgeTests(unittest.TestCase):
     def setUp(self):
         self.cfg = config(prompts=["Best tools for sales teams?", "What is Acme Hub and what does it cost?"])
@@ -317,7 +371,8 @@ class NarrativeTests(unittest.TestCase):
         self.assertEqual(av.unverified_figures("No figures at all.", allowed), [])
 
     def fake_client(self, **fields):
-        narrative = {"headline": "Acme Hub appears in 2 of 4 answers.", "alert": "Bigco appears in 4 of 4.",
+        narrative = {"summary": ["Acme Hub appears in 2 of 4 answers.", "Bigco appears in 4 of 4."],
+                     "headline": "Acme Hub appears in 2 of 4 answers.", "alert": "Bigco appears in 4 of 4.",
                      "positioning_gap": "Present on Q1 and Q2 on ChatGPT only.",
                      "competitor_proof": "Bigco leads with 4 of 4.", "peer_signal": "Claude never names it.",
                      "response_notes": [{"prompt_id": 1, "engine": "ChatGPT", "how_described": "a strong pick",

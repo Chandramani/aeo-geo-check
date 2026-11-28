@@ -212,7 +212,7 @@ Each run writes three files to `visibility_results/<brand>-<date>/`:
 
 | File | Contents |
 |---|---|
-| `report.html` | The one-page snapshot, followed by every answer. Print it to PDF from a browser. |
+| `report.html` | The snapshot, opening with a summary of five to seven findings, followed by every answer. Print it to PDF from a browser. |
 | `answers.xlsx` | The full text of every answer, with a yes/no column for the brand and for each competitor, plus sheets for prompts, competitors, cited sources and methodology |
 | `results.json` | The raw data. `python ai_visibility.py report --results <file>` rebuilds the report from it without asking again; add `--judge` to judge the saved branded answers. |
 
@@ -274,7 +274,7 @@ The command exits with status 1 when the appearance rate is below the minimum, s
 - **Answers vary.** One run per prompt is a snapshot. Use `runs_per_prompt` of 3 or more before drawing conclusions from small differences.
 - **Name matching is literal.** A brand whose name is a common word ("Dock", "Notion") will match unrelated uses of that word. Check the workbook, and prefer distinctive aliases and domains.
 - **Being named is not being recommended.** The count says the brand appeared. The model's note on each answer says how it was described, and that note is a judgment, not a count.
-- **It costs money.** Each prompt on each engine is a paid call, most with web search. Ten prompts on three engines is 30 calls plus one to interpret them. `--dry-run` shows the plan, and `--max-calls` (200 by default) refuses a bigger run. `--prompts 3,20-25` asks only those prompts and writes the report to its own folder, which is the cheap way to try new prompts.
+- **It costs money.** Each prompt on each engine is a paid call, most with web search. Ten prompts on three engines is 30 calls plus one to interpret them. `--dry-run` shows the plan, and `--max-calls` (200 by default) refuses a bigger run. `--prompts 3,20-25` asks only those prompts and writes the report to its own folder, which is the cheap way to try new prompts. `report --results <main> --merge <other>` then adds those prompts and answers to an earlier run and interprets the combined set again.
 
 ## Design choices
 
