@@ -225,7 +225,8 @@ class OrderTests(unittest.TestCase):
                          [(1, "Best tools?"), (2, "Alternatives to Bigco?"), (3, "What is Acme Hub?"), (4, "AcmeHub pricing?")])
         twice = config(prompts=cfg["prompts"], runs_per_prompt=2)
         metrics = av.compute(results_from({}, twice))
-        self.assertEqual(av.base_in_words(metrics), "8 answers (2 questions, each put to 2 AI assistants, 2 times each)")
+        self.assertEqual(av.appearance_in_words(metrics),
+                         "0 of 8 answers, in 0 of the 2 questions asked (each question put to 2 AI assistants, 2 times each)")
 
 
 class MergeAndSummaryTests(unittest.TestCase):
@@ -261,11 +262,11 @@ class MergeAndSummaryTests(unittest.TestCase):
         merged = av.merge_results(self.base, self.extra)
         metrics = av.compute(merged)
         points = av.rule_summary(metrics)
-        self.assertIn("Acme Hub was named in 1 of the 4 answers (2 questions, each put to 2 AI assistants), or 25.0%", points[0])
+        self.assertIn("Acme Hub was named in 1 of 4 answers, in 1 of the 2 questions asked (each question put to 2 AI assistants). That is 25.0%", points[0])
         self.assertIn("It appears on Category (1 of 2).", points)
         self.assertIn("It is absent from every answer on 1 of 2 kinds of question: Role-play.", points)
         narrative = av.rule_narrative(metrics)
-        self.assertIn('<div class="summary"><b>Summary</b><ol><li>Acme Hub was named in 1 of the 4', av.build_html(merged, metrics, narrative))
+        self.assertIn('<div class="summary"><b>Summary</b><ol><li>Acme Hub was named in 1 of 4', av.build_html(merged, metrics, narrative))
         with tempfile.TemporaryDirectory() as tmp:
             rows = list(load_workbook(av.write_outputs(merged, tmp, narrative)["paths"]["workbook"])["Summary"].values)
             self.assertEqual(rows[5][0], "Summary 1")
@@ -280,6 +281,49 @@ class MergeAndSummaryTests(unittest.TestCase):
         self.assertEqual(narrative["replaced"][0]["section"], "summary")
         kept, _ = NarrativeTests.fake_client(self)
         self.assertEqual(av.analyze(results, metrics, kept)["summary"][1], "Bigco appears in 4 of 4.")
+
+
+class CitedSourceTests(unittest.TestCase):
+    def setUp(self):
+        def answer(text, *urls):
+            return {"text": text, "sources": [{"url": u, "title": ""} for u in urls], "model": "m"}
+        guide = "https://www.listsite.example/blog/best-tools"
+        self.cfg = config(prompts=["Best tools?", "Best role-play tools?", "Best rooms?"])
+        self.results = results_from({
+            (1, "ChatGPT"): answer("Bigco.", guide, "https://bigco.example/product"), (1, "Claude"): answer("Bigco or Listsite.", guide),
+            (2, "ChatGPT"): answer("Rival One.", guide), (2, "Claude"): answer("Acme Hub.", "https://www.listsite.example/compare/a-vs-b"),
+            (3, "ChatGPT"): answer("Bigco.", "https://acmehub.example/rooms"), (3, "Claude"): answer("Nearby.")}, self.cfg)
+        self.m = av.compute(self.results)
+
+    def test_sources_carry_who_cites_them_which_pages_and_whether_they_are_named(self):
+        top = self.m["sources"][0]
+        self.assertEqual(top, {"domain": "listsite.example", "responses": 4, "when_brand_missing": 3, "named_in": 1,
+                               "by_engine": {"ChatGPT": 2, "Claude": 2}, "tracked": "",
+                               "pages": [{"path": "/blog/best-tools", "responses": 3}, {"path": "/compare/a-vs-b", "responses": 1}]})
+        self.assertEqual(next(x for x in self.m["sources"] if x["domain"] == "acmehub.example")["tracked"], "Acme Hub")
+        self.assertIn("Source listsite.example: cited in 4 counted responses (ChatGPT 2, Claude 2), 3 of them not naming the brand; "
+                      "the site's own name appears in 1 answers; pages cited most: /blog/best-tools (3); /compare/a-vs-b (1)", av.facts(self.m))
+
+    def test_rule_notes_flag_a_site_cited_but_not_recommended(self):
+        notes = av.rule_source_notes(self.m)
+        self.assertIn("listsite.example is cited in 4 answers but its own name appears in only 1", notes[0])
+        self.assertEqual(notes[1], "Acme Hub's own site is cited in 1 of 6 answers.")
+
+    def test_notes_show_in_report_and_workbook_and_invented_figures_fall_back(self):
+        from openpyxl import load_workbook
+        client, _ = NarrativeTests.fake_client(self, source_notes=["listsite.example is cited in 4 answers. Get listed there."])
+        narrative = av.analyze(self.results, self.m, client)
+        self.assertEqual(narrative["source_notes"], ["listsite.example is cited in 4 answers. Get listed there."])
+        html = av.build_html(self.results, self.m, narrative)
+        self.assertIn("Sources the assistants cite", html)
+        self.assertIn("Get listed there.", html)
+        self.assertIn('<span class="pg">/blog/best-tools</span>', html)
+        bad, _ = NarrativeTests.fake_client(self, source_notes=["It is cited in 97 answers."])
+        self.assertEqual(av.analyze(self.results, self.m, bad)["source_notes"], av.rule_source_notes(self.m))
+        with tempfile.TemporaryDirectory() as tmp:
+            rows = list(load_workbook(av.write_outputs(self.results, tmp, narrative)["paths"]["workbook"])["Sources"].values)
+            self.assertEqual(rows[1][:6], ("listsite.example", None, 4, 3, 1, "ChatGPT 2, Claude 2"))
+            self.assertEqual(rows[-1][5:], ("Note", "listsite.example is cited in 4 answers. Get listed there."))
 
 
 class NamedInsteadTests(unittest.TestCase):
@@ -396,7 +440,7 @@ class NarrativeTests(unittest.TestCase):
 
     def test_rule_written_text_uses_the_computed_numbers(self):
         self.assertEqual(av.rule_headline(self.m), "Acme Hub is missing from 50% of AI responses.")
-        self.assertIn("appeared in 2 of the 4 answers (2 questions, each put to 2 AI assistants)", av.rule_alert(self.m))
+        self.assertIn("appeared in 2 of 4 answers, in 2 of the 2 questions asked (each question put to 2 AI assistants)", av.rule_alert(self.m))
         insights = av.rule_insights(self.m)
         self.assertIn("absent from every engine on 0 of 2 prompts", insights["positioning_gap"])
         self.assertIn("Bigco appears in 4 of 4 responses (2 of 2 excluding Q2, which names it)", insights["competitor_proof"])
@@ -412,7 +456,7 @@ class NarrativeTests(unittest.TestCase):
 
     def fake_client(self, **fields):
         narrative = {"summary": ["Acme Hub appears in 2 of 4 answers.", "Bigco appears in 4 of 4."],
-                     "products_named": [], "products_notes": [],
+                     "products_named": [], "products_notes": [], "source_notes": [],
                      "headline": "Acme Hub appears in 2 of 4 answers.", "alert": "Bigco appears in 4 of 4.",
                      "positioning_gap": "Present on Q1 and Q2 on ChatGPT only.",
                      "competitor_proof": "Bigco leads with 4 of 4.", "peer_signal": "Claude never names it.",
@@ -621,7 +665,7 @@ class CommandLineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             status, out, _ = self.run_cli("demo", "--out-dir", tmp)
             self.assertEqual(status, 0)
-            self.assertIn("named in 7 of 24 answers (8 questions, each put to 3 AI assistants) (29.2%), first in 2.", out)
+            self.assertIn("named in 7 of 24 answers, in 4 of the 8 questions asked (each question put to 3 AI assistants) (29.2%), first in 2.", out)
             for name in ("report.html", "answers.xlsx", "results.json"):
                 self.assertTrue((Path(tmp) / name).is_file(), name)
             (Path(tmp) / "report.html").unlink()

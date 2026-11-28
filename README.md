@@ -238,7 +238,7 @@ Each run writes three files to `visibility_results/<brand>-<date>/`:
 | Times named first | Responses where the brand is the earliest of the tracked brands in the text |
 | Missed responses | Counted responses that don't name the brand |
 | Competitor mentions | The same count for each competitor, with a second figure that leaves out prompts naming that competitor |
-| Cited sources | Domains the assistants cited, and how often when the brand was missing |
+| Cited sources | Domains the assistants cited, how often when the brand was missing, how many answers name the site itself, which assistants cite it and which pages. A site cited often but rarely named is being used as a reference for who to recommend; the report says so and suggests what to do about it. |
 
 A brand that appears only in a cited source, and not in the answer text, is not counted as a mention.
 

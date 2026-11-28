@@ -399,6 +399,7 @@ def compute(results: dict) -> dict:
                            "rate": hits / len(rows_in) if rows_in else 0.0})
 
     domains, when_missing = Counter(), Counter()
+    cited_by, pages = {}, {}
     brand_domains = {d.lower().removeprefix("www.") for d in brand.get("domains", [])}
     brand_cited = 0
     for row in counted:
@@ -407,6 +408,21 @@ def compute(results: dict) -> dict:
         if not row["mentioned"]:
             when_missing.update(found)
         brand_cited += bool(found & brand_domains)
+        for domain in found:
+            cited_by.setdefault(domain, Counter())[row["engine"]] += 1
+        for url in {source.get("url") or "" for source in row["sources"]}:
+            host = urlparse(url).netloc.lower().removeprefix("www.")
+            if host in found and urlparse(url).path.strip("/"):      # Gemini's redirect links carry no page address
+                pages.setdefault(host, Counter())[urlparse(url).path.rstrip("/")] += 1
+
+    def source_row(domain: str, count: int) -> dict:
+        label = _pattern([domain.split(".")[-2] if "." in domain else domain])
+        return {"domain": domain, "responses": count, "when_brand_missing": when_missing[domain],
+                "named_in": sum(1 for row in counted if label.search(row["text"])),
+                "by_engine": {e: cited_by[domain][e] for e in engines if cited_by[domain][e]},
+                "pages": [{"path": path, "responses": n} for path, n in pages.get(domain, Counter()).most_common(3)],
+                "tracked": next((c["name"] for c in [brand] + competitors
+                                 if domain in {d.lower().removeprefix("www.") for d in c.get("domains", [])}), "")}
 
     return {
         "brand": brand["name"], "engines": engines, "runs_per_prompt": config["runs_per_prompt"],
@@ -426,8 +442,7 @@ def compute(results: dict) -> dict:
         "prompts": list(prompts.values()), "rows": rows,
         "top_competitors": [c["name"] for c in sorted(competitors, key=lambda c: -sum(
             c["name"] in row["brands"] for row in counted))][:int(config.get("report", {}).get("competitor_columns", 3))],
-        "sources": [{"domain": domain, "responses": count, "when_brand_missing": when_missing[domain]}
-                    for domain, count in domains.most_common(15)],
+        "sources": [source_row(domain, count) for domain, count in domains.most_common(15)],
         "brand_domain_cited": brand_cited,
     }
 
@@ -442,11 +457,11 @@ def _ids(ids: list[int]) -> str:
     return ", ".join(f"Q{n}" for n in ids) or "none"
 
 
-def base_in_words(metrics: dict) -> str:
-    """What the count of answers is made of, for a reader who has not seen the method."""
+def appearance_in_words(metrics: dict) -> str:
+    """The brand's count with what it is out of, for a reader who has not seen the method."""
     runs = f", {metrics['runs_per_prompt']} times each" if metrics["runs_per_prompt"] > 1 else ""
-    return (f"{metrics['counted']} answers ({metrics['prompts_counted']} questions, each put to "
-            f"{len(metrics['engines'])} AI assistants{runs})")
+    return (f"{metrics['appeared']} of {metrics['counted']} answers, in {metrics['prompts_with_appearance']} of the "
+            f"{metrics['prompts_counted']} questions asked (each question put to {len(metrics['engines'])} AI assistants{runs})")
 
 
 def rule_headline(metrics: dict) -> str:
@@ -461,7 +476,7 @@ def rule_headline(metrics: dict) -> str:
 
 
 def rule_alert(metrics: dict) -> str:
-    text = f"{metrics['brand']} appeared in {metrics['appeared']} of the {base_in_words(metrics)}"
+    text = f"{metrics['brand']} appeared in {appearance_in_words(metrics)}"
     leaders = [c for c in metrics["competitors"] if c["responses"] > metrics["appeared"]][:2]
     if leaders:
         text += ", while " + " and ".join(f"{c['name']} appeared in {c['responses']}" for c in leaders)
@@ -499,8 +514,8 @@ def rule_insights(metrics: dict) -> dict:
 def rule_summary(metrics: dict) -> list[str]:
     """The executive summary written from the counts alone."""
     brand, low_high = metrics["brand"], metrics["interval"]
-    points = [f"{brand} was named in {metrics['appeared']} of the {base_in_words(metrics)}, or {_percent(metrics['appearance_rate'])}, "
-              f"and named first in {metrics['listed_first']}. The questions do not name {brand}. "
+    points = [f"{brand} was named in {appearance_in_words(metrics)}. That is {_percent(metrics['appearance_rate'])} of answers, "
+              f"and it was named first in {metrics['listed_first']}. The questions do not name {brand}. "
               f"With this sample the true rate plausibly lies between {_percent(low_high[0], 0)} and {_percent(low_high[1], 0)}."]
     ranked = sorted(metrics["by_dimension"], key=lambda d: -d["rate"])
     present = [d for d in ranked if d["appeared"]]
@@ -519,10 +534,25 @@ def rule_summary(metrics: dict) -> list[str]:
     return points
 
 
+def rule_source_notes(metrics: dict) -> list[str]:
+    """What the cited sources show, from the counts alone."""
+    brand, notes = metrics["brand"], []
+    for source in metrics["sources"][:5]:
+        if source["tracked"] or source["responses"] < 4 or source["named_in"] * 4 > source["responses"]:
+            continue
+        notes.append(f"{source['domain']} is cited in {source['responses']} answers but its own name appears in only "
+                     f"{source['named_in']}: the assistants use it as a reference for who to recommend. Check whether {brand} "
+                     f"is covered on the pages they cite, and publish pages that answer the same questions.")
+        break
+    notes.append(f"{brand}'s own site is cited in {metrics['brand_domain_cited']} of {metrics['counted']} answers."
+                 if metrics["brand_domains"] else f"No domain is set for {brand}, so citations of its own site are not counted.")
+    return notes
+
+
 def facts(metrics: dict) -> str:
     """The computed numbers as text: what the model is given, and what its figures are checked against."""
     lines = [f"Brand: {metrics['brand']}",
-             f"The count of answers, in words: {base_in_words(metrics)}",
+             f"The brand's count, in words: {appearance_in_words(metrics)}",
              f"Counted responses: {metrics['counted']} ({metrics['prompts_counted']} unbranded prompts x "
              f"{len(metrics['engines'])} engines x {metrics['runs_per_prompt']} run(s))",
              f"Responses naming the brand: {metrics['appeared']} ({_percent(metrics['appearance_rate'])}, "
@@ -542,8 +572,12 @@ def facts(metrics: dict) -> str:
         lines.append(f"Dimension \"{d['dimension']}\" ({_ids(d['prompts'])}): brand in {d['appeared']} of {d['counted']} "
                      f"responses ({_percent(d['rate'], 0)})")
     for source in metrics["sources"][:8]:
-        lines.append(f"Source {source['domain']}: cited in {source['responses']} counted responses, "
-                     f"{source['when_brand_missing']} of them not naming the brand")
+        engines_citing = ", ".join(f"{label} {n}" for label, n in source["by_engine"].items())
+        cited_pages = "; ".join(f"{page['path']} ({page['responses']})" for page in source["pages"])
+        lines.append(f"Source {source['domain']}{' (' + source['tracked'] + ')' if source['tracked'] else ''}: cited in "
+                     f"{source['responses']} counted responses ({engines_citing}), {source['when_brand_missing']} of them not naming "
+                     f"the brand; the site's own name appears in {source['named_in']} answers"
+                     + (f"; pages cited most: {cited_pages}" if cited_pages else ""))
     lines.append(f"Counted responses citing the brand's own site: {metrics['brand_domain_cited']}")
     for p in metrics["prompts"]:
         cells = ", ".join(f"{label} {'M' if c['mentioned'] else 'NM'}" for label, c in p["cells"].items())
@@ -574,9 +608,9 @@ Write for a marketing leader at {brand}. Be specific and plain. Do not flatter a
 Rules:
 - Every count, percentage and price you state must come from the computed counts or from an answer, unchanged. Do not calculate new figures.
 - Refer to prompts as Q1, Q2 and so on.
-- A bare "5 of 66" means little to a reader. The headline, the alert and the first summary point must each say what the
-  total is made of, using the wording given under "The count of answers, in words", for example
-  "named in 5 of 66 answers (22 questions, each put to 3 AI assistants)".
+- A bare "5 of 66" means little to a reader. The headline, the alert and the first summary point must each give both the
+  answers and the questions, using the wording given under "The brand's count, in words", for example
+  "named in 5 of 66 answers, in 4 of the 22 questions asked (each question put to 3 AI assistants)".
 - Describe what the answers show. Do not speculate about why an assistant chose its answer.
 - If the answers support no clear point for a section, say what was observed in one sentence.
 
@@ -585,7 +619,7 @@ Sections:
   overall appearance rate, where the brand does appear, the kinds of question it is absent from, which products the
   assistants name instead (including products that are not tracked competitors, when the answers show them), how the
   engines differ, and which sources the assistants cite. Findings only: no recommendations.
-- headline: one sentence, the single most important finding, under 130 characters.
+- headline: one sentence, the single most important finding, under 150 characters.
 - alert: one sentence with the key count for the brand against the leading competitors.
 - positioning_gap: 2 to 3 sentences on which kinds of question the brand is absent from and where it is strongest. Use the dimension counts when they are given.
 - competitor_proof: 2 to 3 sentences on which competitors appear most, including the figures that exclude prompts naming them.
@@ -596,6 +630,11 @@ Sections:
 - products_notes: 2 to 4 one-sentence observations about who is named instead of {brand}: for example which kinds of
   question go to specialist tools, where no tracked competitor is named, and any notable claim about a competitor
   (such as an acquisition or merger) that an answer makes and that should be checked before it is repeated.
+- source_notes: 2 to 4 sentences about the sources the assistants cite, using the "Source" lines above. Say which sites are
+  cited far more often than their own product is named (they are being used as references), what kind of pages are cited,
+  and how often {brand}'s own site is cited. This is the one section where recommendations belong: end with one or two
+  concrete actions for {brand} that follow from the cited sources, such as getting covered on the pages cited or
+  publishing pages that answer the same questions.
 - response_notes: one entry per counted response, with how the brand was described in a few words (or "not mentioned") and whether it was recommended.
 
 COMPUTED COUNTS
@@ -625,6 +664,7 @@ def analyze(results: dict, metrics: dict, client=None) -> dict:
         summary: list[str]
         products_named: list[PromptProducts]
         products_notes: list[str]
+        source_notes: list[str]
         headline: str
         alert: str
         positioning_gap: str
@@ -661,6 +701,8 @@ def analyze(results: dict, metrics: dict, client=None) -> dict:
             narrative[field] = fallback[field]
     narrative["named_instead"] = _named_instead(narrative.pop("products_named"), counted, metrics)
     narrative["named_instead_notes"] = [note for note in narrative.pop("products_notes") if not unverified_figures(note, allowed)]
+    if not narrative["source_notes"] or any(unverified_figures(note, allowed) for note in narrative["source_notes"]):
+        narrative["source_notes"] = rule_source_notes(metrics)
     strays = sorted({figure for point in narrative["summary"] for figure in unverified_figures(point, allowed)})
     if strays or not narrative["summary"]:
         replaced.append({"section": "summary", "figures": strays, "model_text": " ".join(narrative["summary"])})
@@ -780,7 +822,7 @@ def _named_instead(listed: list[dict], counted: list[dict], metrics: dict) -> li
 
 
 def rule_narrative(metrics: dict, reason: str = "") -> dict:
-    return {"summary": rule_summary(metrics), "headline": rule_headline(metrics), "alert": rule_alert(metrics), **rule_insights(metrics),
+    return {"source_notes": rule_source_notes(metrics), "summary": rule_summary(metrics), "headline": rule_headline(metrics), "alert": rule_alert(metrics), **rule_insights(metrics),
             "response_notes": [], "source": "rules", "model": "", "replaced": [], "reason": reason}
 
 
@@ -848,6 +890,7 @@ table{width:100%;border-collapse:collapse;font-size:12px}th{background:var(--ink
 th.e,td.e{text-align:center;width:74px}th.c{background:#3a4a66}td.c{color:var(--muted);font-variant-numeric:tabular-nums}td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}tr:nth-child(even) td{background:#fafbfd}
 .num{display:inline-block;width:18px;height:18px;line-height:18px;border-radius:50%;background:var(--bad);color:#fff;font-size:10px;text-align:center}
 .num.x{background:#7c8798}
+.pg{font-size:11px;color:var(--muted);word-break:break-all}
 ul.notes{margin:10px 0 0;padding-left:18px;font-size:12px}ul.notes li{margin:3px 0}
 .summary{border:1px solid var(--line);border-left:4px solid #16233a;border-radius:8px;padding:12px 16px;margin-top:12px}
 .summary b{font-size:11px;letter-spacing:.06em;text-transform:uppercase}.summary ol{margin:6px 0 0;padding-left:20px}.summary li{margin:3px 0}
@@ -977,6 +1020,21 @@ def build_html(results: dict, metrics: dict, narrative: dict, sample: bool = Fal
                    f'<th class="e" style="width:90px">{esc(brand)}</th><th>Products named in the answers</th></tr>{"".join(lines)}</table>'
                    f'{f"<ul class=notes>{notes}</ul>" if notes else ""}</div>')
 
+    cited = ""
+    if metrics["sources"]:
+        def pages(source):
+            return "<br>".join(f'<span class="pg">{esc(page["path"][:70])}</span>' for page in source["pages"][:2])
+        lines = "".join(
+            f'<tr><td><b>{esc(x["domain"])}</b>{f" · {esc(x['tracked'])}" if x["tracked"] else ""}</td><td class="e">{x["responses"]}</td>'
+            f'<td class="e">{x["when_brand_missing"]}</td><td class="e">{x["named_in"]}</td><td>{pages(x)}</td></tr>'
+            for x in metrics["sources"][:8])
+        notes = "".join(f"<li>{esc(note)}</li>" for note in (narrative.get("source_notes") or rule_source_notes(metrics)))
+        cited = (f'<div class="card" style="margin-top:14px"><h3>Sources the assistants cite</h3>'
+                 f'<p>Out of {metrics["counted"]} counted answers. A site cited often but rarely named is being used as a reference '
+                 f'for who to recommend.</p><table><tr><th>Site</th><th class="e" style="width:70px">Answers citing it</th>'
+                 f'<th class="e" style="width:80px">Of which {esc(brand)} absent</th><th class="e" style="width:80px">Answers naming the site</th>'
+                 f'<th>Pages cited most</th></tr>{lines}</table><ul class="notes">{notes}</ul></div>')
+
     prepared = esc(report.get("prepared_by", ""))
     contact = esc(report.get("contact", ""))
     engine_line = " · ".join(esc(e) for e in engines)
@@ -1005,6 +1063,7 @@ def build_html(results: dict, metrics: dict, narrative: dict, sample: bool = Fal
 {f'<div class="card"><h3>Closely related competitor visibility</h3><p>Share of the {metrics["counted"]} responses naming each brand</p>{peer_bars}</div>' if peers else ''}</div>
 
 {instead}
+{cited}
 
 <h2><i>03</i>Customer prompts tested<span>{esc(brand)} per engine: M = mentioned, NM = not mentioned{" · competitors: answers naming them" if top else ""}</span></h2>
 <table><tr><th style="width:38px">No.</th><th>Customer search prompt</th>{"".join(f'<th class="e">{esc(e)}</th>' for e in engines)}{"".join(f'<th class="e c">{esc(name)}</th>' for name in top)}</tr>
@@ -1114,8 +1173,13 @@ def build_workbook(results: dict, metrics: dict, narrative: dict, path: str | Pa
          c["responses_excluding_those"], c["counted_excluding_those"]]
         for c in [metrics["brand_row"]] + metrics["competitors"]], [26, 10, 20, 26, 22, 30, 30])
 
-    sheet("Sources", ["Domain cited", "Responses citing it", "Of which the brand was missing"],
-          [[s["domain"], s["responses"], s["when_brand_missing"]] for s in metrics["sources"]], [40, 20, 28])
+    sheet("Sources", ["Domain cited", "Tracked as", "Responses citing it", "Of which the brand was missing",
+                      "Answers naming the site", "Cited by", "Pages cited most"],
+          [[x["domain"], x["tracked"], x["responses"], x["when_brand_missing"], x["named_in"],
+            ", ".join(f"{label} {n}" for label, n in x["by_engine"].items()),
+            "\n".join(f"{page['path']} ({page['responses']})" for page in x["pages"])] for x in metrics["sources"]]
+          + [["", "", "", "", "", "Note", note] for note in (narrative.get("source_notes") or rule_source_notes(metrics))],
+          [34, 16, 18, 26, 22, 34, 110], wrap=(6,))
     sheet("Methodology", ["Note"], [[note] for note in methodology(results, metrics, narrative)], [150], wrap=(0,))
     book.save(path)
 
@@ -1273,7 +1337,7 @@ def main(argv: list[str] | None = None) -> int:
 
     metrics, paths = written["metrics"], written["paths"]
     print(f"\n{written['narrative']['headline']}")
-    print(f"{metrics['brand']}: named in {metrics['appeared']} of {base_in_words(metrics)} "
+    print(f"{metrics['brand']}: named in {appearance_in_words(metrics)} "
           f"({_percent(metrics['appearance_rate'])}), first in {metrics['listed_first']}.")
     print(f"Report:   {paths['report']}")
     print(f"Answers:  {paths['workbook'] or 'not written (pip install openpyxl); see results.json'}")
