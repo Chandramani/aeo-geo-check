@@ -8,7 +8,7 @@ It asks four questions and scores each:
 
 | Question | Points | Checks |
 |---|---|---|
-| **Access:** can AI crawlers and agents fetch the page and quote it? | 30 | AI search and user agents allowed in `robots.txt` (12), no `noindex` or snippet restrictions (8), content present without JavaScript (5), sitemap (5) |
+| **Access:** can AI crawlers and agents fetch the page and quote it? | 30 | AI search and user agents allowed in `robots.txt` (10), no `noindex` or snippet restrictions (8), content present without JavaScript (4), links a crawler can follow (4), a sitemap a crawler can find (4) |
 | **Answers:** is the content shaped so an answer engine can lift and cite it? | 40 | Sections open with a direct answer (8), one `h1` with section headings (6), questions asked and answered (6), lists or tables (4), claims backed by figures and sources (4), structured data matches the visible page (4), page metadata (3), articles dated and attributed (3), well-formed `llms.txt` (2) |
 | **Identity:** can an agent tell who is behind the page? | 10 | Organization data with name, URL and links to official profiles (10) |
 | **Catalog:** can an agent read what is for sale, at what price? | 20 | Product data with price, currency and availability (15), identifier, brand, image and description (5) |
@@ -23,18 +23,21 @@ python agent_readiness.py https://shop.example/item --expect product
 python agent_readiness.py https://example.com/a https://example.com/b --min-score 70
 python agent_readiness.py https://example.com --json
 python agent_readiness.py https://example.com --as OAI-SearchBot
+python agent_readiness.py https://example.com --assistants
+python agent_readiness.py https://example.com --sitemap https://example.com/files/sitemapindex.xml
 ```
 
 Output for `https://example.com`:
 
 ```
-Agent readiness for https://example.com: 31/100
+Agent readiness for https://example.com: 28/100
 
-Access: 20/30
-  [PASS] AI search and user agents can fetch the page (12): No robots.txt, so nothing is blocked.
+Access: 18/30
+  [PASS] AI search and user agents can fetch the page (10): No robots.txt, so nothing is blocked.
   [PASS] Page can be indexed and quoted (8): No noindex or snippet restrictions.
-  [FAIL] Content readable without JavaScript (5): Only 25 words of text in the server's HTML.
-  [FAIL] Sitemap (5): No sitemap found.
+  [FAIL] Content readable without JavaScript (4): Only 25 words of text in the server's HTML.
+  [FAIL] Links a crawler can follow (4): 0 links to other pages on the site in the server's HTML (expected at least 3).
+  [FAIL] A crawler can find the sitemap (4): No sitemap found.
 Answers: 0/25
   [FAIL] Headings give the page a clear structure (6): 0 h1 headings (expected 1); 0 section headings (expected at least 2)
   [FAIL] Questions are asked and answered (6): No FAQPage, QAPage or HowTo data, and 0 question headings.
@@ -42,7 +45,7 @@ Answers: 0/25
   [FAIL] Lists or tables that can be lifted (4): No list with 3 or more items, and no table.
   [FAIL] Claims backed by figures and sources (4): No links to outside sources; 0 figures (expected at least 3).
   [ N/A] Structured data matches the visible page (4): No FAQ or product data to compare.
-  [FAIL] Page metadata (3): Missing: meta description, canonical link, og:title
+  [FAIL] Page metadata (3): No meta description; no canonical link; no og:title.
   [FAIL] llms.txt (2): No llms.txt.
   [ N/A] Articles are dated and attributed (3): Not an article.
 Identity: 0/10
@@ -68,7 +71,8 @@ Each check is one rule applied to the HTML the server returns, plus `robots.txt`
 | AI search and user agents can fetch the page | `robots.txt` allows the page for every search crawler (`OAI-SearchBot`, `Claude-SearchBot`, `PerplexityBot`, `Googlebot`, `Bingbot`) and every user-triggered agent (`ChatGPT-User`, `Claude-User`, `Perplexity-User`). No `robots.txt` counts as allowed. OpenAI and Perplexity say their user-triggered fetches may not follow `robots.txt`, so a block there states a preference more than it enforces one. | An engine that can't fetch a page can't cite it. `Googlebot` and `Bingbot` are included because Google's and Microsoft's AI answers draw on their search indexes. |
 | Page can be indexed and quoted | Neither the robots meta tag nor the `X-Robots-Tag` header contains `noindex`, `nosnippet`, `none` or `max-snippet:0`. | These directives tell an engine to leave the page out or not to quote it, which removes it from answers even when it can be fetched. |
 | Content readable without JavaScript | The server's HTML has at least 100 words of visible text. Text inside `script`, `style`, `noscript`, `template` and `svg` isn't counted. | Most AI crawlers don't run JavaScript. A page that builds its content in the browser reaches them empty. The threshold is low on purpose: it catches empty shells, not thin pages. |
-| Sitemap | `robots.txt` has a `Sitemap:` line, or `/sitemap.xml` contains a `urlset` or `sitemapindex`. | A sitemap is how a crawler finds pages that aren't well linked. |
+| Links a crawler can follow | The server's HTML has at least 3 links to other pages on the same site. Links to the page itself, to other sites, and `#`, `mailto:` and `tel:` links don't count. | Google and Bing accept submitted pages. OpenAI's, Anthropic's and Perplexity's crawlers have no such console, so they find pages by following links. A page with none is a dead end. |
+| A crawler can find the sitemap | `robots.txt` has a `Sitemap:` line, or `/sitemap.xml` contains a `urlset` or `sitemapindex`. A sitemap kept at another address and passed with `--sitemap` fails unless `robots.txt` declares it. | A sitemap only helps a crawler that knows where it is. One submitted to Google and Bing by hand, and declared nowhere, doesn't exist for every other crawler. |
 
 ### Answers
 
@@ -80,7 +84,7 @@ Each check is one rule applied to the HTML the server returns, plus `robots.txt`
 | Lists or tables that can be lifted | The page has at least 3 list items, or a table with at least 2 rows. | Steps and comparisons are quoted as lists and tables, and are much easier to lift when the page already has them in that form. |
 | Claims backed by figures and sources | The text has at least 3 figures, and at least one link to another site. If the page has a `main` or `article` element, only links inside it count. Not applicable to product pages. | The research that named GEO tested ways of rewriting content and reported that adding citations and statistics were among the changes that raised visibility in generative answers. Links in the footer don't count as citing a source. |
 | Structured data matches the visible page | Every FAQ question name and every product name in the structured data also appears in the visible text. Not applicable when the page has neither. | Google's guidance for its AI features says structured data must match the visible text. Markup that describes content the visitor can't see doesn't meet that bar. |
-| Page metadata | Title, meta description, canonical link, `og:title` and the `lang` attribute on `html` are all present. | These tell an engine what the page is, which URL is the real one and what language it's in. |
+| Page metadata | Title, meta description, canonical link, `og:title` and the `lang` attribute on `html` are all present, and the description doesn't just repeat the title. A differing `og:title` is noted. | These tell an engine what the page is, which URL is the real one and what language it's in. |
 | `llms.txt` | `/llms.txt` exists, its first line is a `# Title`, and it has at least one `[title](url)` link. | The file is a short guide to a site written for language models. An empty or malformed one gives them nothing to follow. It carries the fewest points because adoption is uneven: Google says its AI features need no new machine-readable files. |
 | Articles are dated and attributed | Applies only to pages with Article structured data or an `og:type` of article. Passes when there's a publication or modification date and an author, in the structured data or in meta tags. | Engines prefer sources they can date and attribute, and a stale or anonymous article is less likely to be cited. |
 
@@ -110,6 +114,40 @@ Structured data means JSON-LD. Blocks that aren't valid JSON are skipped.
 **AI agents are split into three groups.** Blocking a search crawler (such as `OAI-SearchBot` or `PerplexityBot`) or a user-triggered agent (such as `ChatGPT-User`) removes the page from AI answers, so it fails the check. Blocking a training crawler (such as `GPTBot`) is a policy choice. It's reported and not scored.
 
 **"Fix next" is ordered by points.** The report ends with the three failed checks worth the most, each with what to change.
+
+## Readiness by assistant
+
+`--assistants` adds one row per assistant, because being ready for one doesn't mean being ready for all. Each depends on its own crawlers:
+
+| Assistant | Search crawler (builds the index its answers come from) | Live fetch for a user | Training |
+|---|---|---|---|
+| ChatGPT | `OAI-SearchBot` | `ChatGPT-User` | `GPTBot` |
+| Gemini and Google AI answers | `Googlebot` | | `Google-Extended` also controls grounding in the Gemini app |
+| Claude | `Claude-SearchBot` | `Claude-User` | `ClaudeBot` |
+| Perplexity | `PerplexityBot` | `Perplexity-User` | |
+| Microsoft Copilot | `Bingbot` | | |
+
+For each one the tool reads `robots.txt` and the page's indexing directives, and fetches the page once more under that search crawler's name to count the words it is served. The result is one of four:
+
+| Status | Meaning |
+|---|---|
+| `READY` | The search crawler may crawl the page and is served its content. |
+| `LIMITED` | The page can be indexed, but something holds it back: the crawler is served a near-empty page, snippet restrictions stop it being quoted, the live-fetch agent is blocked, or `Google-Extended` is blocked. |
+| `UNCONFIRMED` | Nothing blocks the crawler, but the request made under its name got a near-empty page and the crawler runs JavaScript. Only `Googlebot` is treated this way. Confirm with URL Inspection in Google Search Console. |
+| `BLOCKED` | `robots.txt` blocks the search crawler, the page says `noindex`, or the fetch failed. The page can't appear in that assistant's answers. |
+
+A blocked training crawler never changes the status. It is shown as a note, since it keeps a page out of training and not out of answers.
+
+```
+By assistant:
+  [      READY] ChatGPT: OAI-SearchBot may crawl it and is served 1842 words.
+  [UNCONFIRMED] Gemini and Google AI answers: a request naming Googlebot was served only 0 words, but Googlebot runs JavaScript and is often verified by address; confirm with the search engine's own URL inspection tool.
+  [      READY] Claude: Claude-SearchBot may crawl it and is served 1842 words.
+  [      READY] Perplexity: PerplexityBot may crawl it and is served 1842 words.
+  [      READY] Microsoft Copilot: Bingbot may crawl it and is served 1842 words.
+```
+
+That output is from a help-centre article on a hosted platform that pre-renders pages for the crawlers it recognises by name.
 
 ## See what a crawler is served
 
@@ -141,12 +179,16 @@ The request carries the crawler's name, which is what sites usually match on. It
 
 ## Where the rules come from
 
+- **Which crawler feeds which assistant, and what `Google-Extended` controls:** the same vendor documentation as the crawler names below. Google's page says `Google-Extended` governs training and grounding for Gemini and has no effect on Google Search.
 - **Crawler names and what each does:** the crawler documentation from [OpenAI](https://developers.openai.com/api/docs/bots), [Anthropic](https://support.claude.com/en/articles/8896518-does-anthropic-crawl-data-from-the-web-and-how-can-site-owners-block-the-crawler), [Perplexity](https://docs.perplexity.ai/guides/bots) and [Google](https://developers.google.com/search/docs/crawling-indexing/google-common-crawlers), checked in November 2026.
 - **Indexing, snippets, text content and matching structured data:** Google's guidance on [AI features and your website](https://developers.google.com/search/docs/appearance/ai-features). It says a page needs to be indexed and eligible for a snippet, with important content as text and structured data that matches what's visible.
 - **Figures and sources:** [GEO: Generative Engine Optimization](https://arxiv.org/abs/2311.09735) (Aggarwal et al., KDD 2024), which reports visibility gains of up to 40% in generative engine responses and notes that what works varies by domain.
 - **Direct answers, question headings, lists and tables:** common answer engine optimization practice. These rest on practitioner experience more than published measurement, and their thresholds are judgment calls.
 
 ## Limits
+
+- The per-assistant rows say whether a page can be crawled and what it is served. They don't say whether the assistant will cite it. Assistants also draw on other search indexes that their documentation doesn't fully list.
+- The per-assistant fetch has the same weakness as `--as`: it sends the crawler's name from an ordinary address, so a site that verifies crawlers by address serves it the ordinary page.
 
 - It measures readiness, not results. It doesn't ask any assistant whether the brand is cited or recommended.
 - It doesn't check whether an agent can complete a purchase: no checkout, cart or agent payment protocol is tested.

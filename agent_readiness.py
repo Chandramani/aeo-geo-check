@@ -15,6 +15,7 @@ Usage:
     python agent_readiness.py https://example.com/a https://example.com/b --min-score 70
     python agent_readiness.py https://shop.example/item --expect product --json
     python agent_readiness.py https://example.com --as OAI-SearchBot
+    python agent_readiness.py https://example.com --assistants
 """
 from __future__ import annotations
 
@@ -46,7 +47,22 @@ AI_AGENTS = {
     "training": ["GPTBot", "ClaudeBot", "Google-Extended", "CCBot", "Applebot-Extended"],
 }
 
-USER_AGENT = "agent-readiness-check/0.4"
+# The assistants people ask, and the crawlers each depends on. "search" builds
+# the index its answers are drawn from. "user" fetches a page live when a person
+# asks about it. "training" collects training data. "grounding" is Google's
+# robots.txt token for using a page to ground answers in the Gemini app.
+# "renders_javascript" marks a crawler that runs scripts, so an empty page in the
+# server's HTML doesn't show what it ends up seeing.
+ASSISTANTS = [
+    {"name": "ChatGPT", "search": "OAI-SearchBot", "user": "ChatGPT-User", "training": "GPTBot"},
+    {"name": "Gemini and Google AI answers", "search": "Googlebot", "grounding": "Google-Extended",
+     "renders_javascript": True},
+    {"name": "Claude", "search": "Claude-SearchBot", "user": "Claude-User", "training": "ClaudeBot"},
+    {"name": "Perplexity", "search": "PerplexityBot", "user": "Perplexity-User"},
+    {"name": "Microsoft Copilot", "search": "Bingbot"},
+]
+
+USER_AGENT = "agent-readiness-check/0.5"
 
 
 def crawler_user_agent(name: str) -> str:
@@ -58,6 +74,7 @@ def crawler_user_agent(name: str) -> str:
     """
     return f"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; {name}/1.0)"
 MIN_WORDS_WITHOUT_JS = 100
+MIN_INTERNAL_LINKS = 3
 QUESTION = re.compile(r"(\?\s*$)|^(how|what|why|when|where|which|who|can|does|do|is|are|should)\b",
                       re.I)
 ARTICLE_TYPES = {"Article", "NewsArticle", "BlogPosting", "TechArticle", "Report"}
@@ -255,11 +272,23 @@ def check_ai_access(robots_txt: str | None, url: str) -> dict:
                   blocked=[], training_blocked=training)
 
 
+def _allowed(robots_txt: str | None, agent: str, url: str) -> bool:
+    if robots_txt is None or _looks_like_html(robots_txt):
+        return True
+    parser = RobotFileParser()
+    parser.parse(robots_txt.splitlines())
+    return parser.can_fetch(agent, url)
+
+
+def _directives(page: _PageParser, headers: dict | None = None) -> set[str]:
+    """Indexing directives from the robots meta tag and the X-Robots-Tag header."""
+    combined = ",".join([page.meta.get("robots", ""), (headers or {}).get("x-robots-tag", "")])
+    return {token.strip().lower() for token in combined.split(",") if token.strip()}
+
+
 def check_quotable(page: _PageParser, headers: dict | None = None) -> dict:
     """Nothing tells crawlers to keep the page out of the index or out of snippets."""
-    directives = ",".join([page.meta.get("robots", ""), (headers or {}).get("x-robots-tag", "")])
-    tokens = {token.strip().lower() for token in directives.split(",") if token.strip()}
-    problems = sorted(tokens & {"noindex", "nosnippet", "none", "max-snippet:0"})
+    problems = sorted(_directives(page, headers) & {"noindex", "nosnippet", "none", "max-snippet:0"})
     if problems:
         return _check(False, "Restricted by: " + ", ".join(problems),
                       "Remove these directives from the robots meta tag or X-Robots-Tag header. "
@@ -276,14 +305,52 @@ def check_text_without_js(page: _PageParser) -> dict:
                   "invisible to most AI crawlers.")
 
 
-def check_sitemap(robots_txt: str | None, sitemap_xml: str | None) -> dict:
+def check_links(page: _PageParser, url: str) -> dict:
+    """The page gives a crawler links to the rest of the site. Most AI crawlers
+    have no console to submit pages to, so links are how they find them."""
+    host = urlparse(url).netloc.lower()
+    internal = set()
+    for href, _ in page.links:
+        if href.startswith(("#", "mailto:", "tel:", "javascript:")):
+            continue
+        target = urlparse(urljoin(url, href))
+        if target.netloc.lower() == host and target.path.rstrip("/") != urlparse(url).path.rstrip("/"):
+            internal.add(target.path + ("?" + target.query if target.query else ""))
+    if len(internal) >= MIN_INTERNAL_LINKS:
+        return _check(True, f"{len(internal)} links to other pages on the site.")
+    return _check(False, f"{len(internal)} links to other pages on the site in the server's HTML "
+                         f"(expected at least {MIN_INTERNAL_LINKS}).",
+                  "Put plain <a href> links to related pages in the HTML the server sends. "
+                  "A page with no links is a dead end for a crawler.")
+
+
+def _is_sitemap(text: str | None) -> bool:
+    return bool(text) and ("<urlset" in text or "<sitemapindex" in text)
+
+
+def check_sitemap(robots_txt: str | None, sitemap_xml: str | None,
+                  elsewhere: tuple[str, str | None] | None = None) -> dict:
+    """A crawler can find the sitemap by itself: robots.txt declares it, or it is at /sitemap.xml.
+
+    `elsewhere` is (url, body) for a sitemap the site keeps at another address.
+    Submitting that to Google and Bing reaches those two. Other AI crawlers have
+    nowhere to submit it, so if they can't find it, it doesn't exist for them.
+    """
     declared = (bool(robots_txt) and not _looks_like_html(robots_txt)
                 and "sitemap:" in robots_txt.lower())
-    present = bool(sitemap_xml) and ("<urlset" in sitemap_xml or "<sitemapindex" in sitemap_xml)
-    if declared or present:
-        return _check(True, "Sitemap found.")
-    return _check(False, "No sitemap found.",
-                  "Publish a sitemap.xml and declare it in robots.txt.")
+    if declared:
+        return _check(True, "Sitemap declared in robots.txt.")
+    if _is_sitemap(sitemap_xml):
+        return _check(True, "Sitemap found at /sitemap.xml.")
+    fix = "Publish a sitemap and declare it in robots.txt with a 'Sitemap:' line."
+    if elsewhere and _is_sitemap(elsewhere[1]):
+        return _check(False, f"A sitemap exists at {elsewhere[0]}, but a crawler can't find it: "
+                             "robots.txt doesn't declare it and it isn't at /sitemap.xml.",
+                      f"Add 'Sitemap: {elsewhere[0]}' to robots.txt. Submitting it to Google and "
+                      "Bing covers only those two.")
+    if elsewhere:
+        return _check(False, f"{elsewhere[0]} is not a sitemap, and none was found.", fix)
+    return _check(False, "No sitemap found.", fix)
 
 
 # --- Answers ----------------------------------------------------------------
@@ -420,20 +487,27 @@ def check_markup_matches_page(page: _PageParser, items: list[dict]) -> dict:
 
 
 def check_metadata(page: _PageParser) -> dict:
-    missing = []
-    if not page.title.strip():
-        missing.append("title")
-    if not page.meta.get("description", "").strip():
-        missing.append("meta description")
+    title, description = page.title.strip(), page.meta.get("description", "").strip()
+    og_title = page.meta.get("og:title", "").strip()
+    problems = []
+    if not title:
+        problems.append("no title")
+    if not description:
+        problems.append("no meta description")
+    elif description.lower() == title.lower():
+        problems.append("meta description only repeats the title")
     if not page.canonical:
-        missing.append("canonical link")
-    if not page.meta.get("og:title", "").strip():
-        missing.append("og:title")
+        problems.append("no canonical link")
+    if not og_title:
+        problems.append("no og:title")
     if not page.lang.strip():
-        missing.append("html lang")
-    if missing:
-        return _check(False, "Missing: " + ", ".join(missing), "Add the missing tags.")
-    return _check(True, "Title, description, canonical, og:title and language present.")
+        problems.append("no html lang")
+    if problems:
+        return _check(False, "; ".join(problems).capitalize() + ".",
+                      "Add the missing tags, and write a description that says what the page "
+                      "covers. It is the summary shown in search results and link previews.")
+    note = "" if og_title.lower() == title.lower() else f" Note: og:title ({og_title!r}) differs from the title."
+    return _check(True, "Title, description, canonical, og:title and language present." + note)
 
 
 def check_llms_txt(llms_txt: str | None) -> dict:
@@ -563,10 +637,11 @@ def _offer_has(product: dict, field: str) -> bool:
 
 # (category, check name, points). Points add up to 100 when every check applies.
 CHECKS = [
-    ("Access", "AI search and user agents can fetch the page", 12),
+    ("Access", "AI search and user agents can fetch the page", 10),
     ("Access", "Page can be indexed and quoted", 8),
-    ("Access", "Content readable without JavaScript", 5),
-    ("Access", "Sitemap", 5),
+    ("Access", "Content readable without JavaScript", 4),
+    ("Access", "Links a crawler can follow", 4),
+    ("Access", "A crawler can find the sitemap", 4),
     ("Answers", "Headings give the page a clear structure", 6),
     ("Answers", "Questions are asked and answered", 6),
     ("Answers", "Sections open with a direct answer", 8),
@@ -586,7 +661,8 @@ CATEGORY = {name: category for category, name, _ in CHECKS}
 
 def audit_content(url: str, html: str, robots_txt: str | None, llms_txt: str | None,
                   sitemap_xml: str | None, headers: dict | None = None,
-                  expect: str | None = None) -> dict:
+                  expect: str | None = None,
+                  sitemap_elsewhere: tuple[str, str | None] | None = None) -> dict:
     """Run every check on content that has already been fetched.
 
     A check that doesn't apply to the page (product checks on a page with no
@@ -599,7 +675,8 @@ def audit_content(url: str, html: str, robots_txt: str | None, llms_txt: str | N
         check_ai_access(robots_txt, url),
         check_quotable(page, headers),
         check_text_without_js(page),
-        check_sitemap(robots_txt, sitemap_xml),
+        check_links(page, url),
+        check_sitemap(robots_txt, sitemap_xml, sitemap_elsewhere),
         check_structure(page),
         check_questions(page, items),
         check_direct_answers(page),
@@ -626,6 +703,57 @@ def audit_content(url: str, html: str, robots_txt: str | None, llms_txt: str | N
             "categories": categories, "checks": results}
 
 
+def assistant_readiness(robots_txt: str | None, url: str, directives: set[str],
+                        words_served: dict[str, int | None]) -> list[dict]:
+    """For each assistant, whether this page can show up in its answers.
+
+    `words_served` maps a search crawler's name to the words of text the site
+    sent when the page was fetched under that name, or None if the fetch failed.
+
+    - blocked: the assistant's search crawler may not crawl the page, the page
+      says noindex, or the fetch failed. The page can't be in its answers.
+    - limited: it can be indexed, but something holds it back.
+    - unconfirmed: nothing blocks it, but the request made under its crawler's
+      name got an empty page, and that crawler runs JavaScript, so this tool
+      can't see what it sees.
+    - ready:   nothing found in the way.
+    """
+    rows = []
+    for assistant in ASSISTANTS:
+        search = assistant["search"]
+        blocked, limits, notes, unconfirmed = [], [], [], ""
+        words = words_served.get(search)
+        if not _allowed(robots_txt, search, url):
+            blocked.append(f"robots.txt blocks {search}")
+        if directives & {"noindex", "none"}:
+            blocked.append("the page says noindex")
+        if words is None:
+            blocked.append(f"the page could not be fetched as {search}")
+        elif words < MIN_WORDS_WITHOUT_JS and assistant.get("renders_javascript"):
+            unconfirmed = (f"a request naming {search} was served only {words} words, but {search} runs "
+                           "JavaScript and is often verified by address; confirm with the search "
+                           "engine's own URL inspection tool")
+        elif words < MIN_WORDS_WITHOUT_JS:
+            limits.append(f"only {words} words are served to {search}")
+        if directives & {"nosnippet", "max-snippet:0"}:
+            limits.append("snippet restrictions stop it being quoted")
+        user = assistant.get("user")
+        if user and not _allowed(robots_txt, user, url):
+            limits.append(f"robots.txt blocks {user}, used when a person asks about the page")
+        grounding = assistant.get("grounding")
+        if grounding and not _allowed(robots_txt, grounding, url):
+            limits.append(f"robots.txt blocks {grounding}, so the Gemini app can't ground answers on it")
+        training = assistant.get("training")
+        if training and not _allowed(robots_txt, training, url):
+            notes.append(f"{training} is blocked, which keeps the page out of training and not out of answers")
+        status = "blocked" if blocked else "limited" if limits else "unconfirmed" if unconfirmed else "ready"
+        reasons = (blocked + limits or ([unconfirmed] if unconfirmed else
+                                        [f"{search} may crawl it and is served {words} words"]))
+        rows.append({"assistant": assistant["name"], "status": status, "crawler": search,
+                     "words_served": words, "reasons": reasons, "notes": notes})
+    return rows
+
+
 class _Site:
     """Fetches robots.txt, llms.txt and sitemap.xml once per site."""
 
@@ -642,20 +770,35 @@ class _Site:
 
 
 def audit(url: str, expect: str | None = None, site: _Site | None = None,
-          fetch_as: str | None = None) -> dict:
-    """Fetch a page and audit it. `fetch_as` names an AI crawler to identify as."""
+          fetch_as: str | None = None, assistants: bool = False,
+          sitemap_url: str | None = None) -> dict:
+    """Fetch a page and audit it.
+
+    `fetch_as` names an AI crawler to identify as. `assistants` adds a row per
+    assistant, fetching the page once more under each one's search crawler.
+    `sitemap_url` is the sitemap's address when it isn't at /sitemap.xml.
+    """
     parts = urlparse(url)
     if parts.scheme not in ("http", "https") or not parts.netloc:
         raise ValueError("Give a full URL, such as https://example.com")
     user_agent = crawler_user_agent(fetch_as) if fetch_as else None
-    response = fetch_response(url, **({"user_agent": user_agent} if user_agent else {}))
+    extra = {"user_agent": user_agent} if user_agent else {}
+    response = fetch_response(url, **extra)
     if response is None:
         raise RuntimeError(f"Could not fetch {url}")
     html, headers = response
     site = site or _Site(user_agent)
     robots_txt, llms_txt, sitemap_xml = site.files(f"{parts.scheme}://{parts.netloc}/")
-    report = audit_content(url, html, robots_txt, llms_txt, sitemap_xml, headers, expect)
+    elsewhere = (sitemap_url, fetch(sitemap_url, **extra)) if sitemap_url else None
+    report = audit_content(url, html, robots_txt, llms_txt, sitemap_xml, headers, expect, elsewhere)
     report["fetched_as"] = fetch_as or "agent-readiness-check"
+    if assistants:
+        words_served = {}
+        for assistant in ASSISTANTS:
+            served = fetch_response(url, user_agent=crawler_user_agent(assistant["search"]))
+            words_served[assistant["search"]] = parse_page(served[0]).words if served else None
+        report["assistants"] = assistant_readiness(
+            robots_txt, url, _directives(parse_page(html), headers), words_served)
     return report
 
 
@@ -679,6 +822,11 @@ def format_report(report: dict) -> str:
                 continue
             mark = {True: "PASS", False: "FAIL", None: " N/A"}[result["passed"]]
             lines.append(f"  [{mark}] {name} ({WEIGHTS[name]}): {result['detail']}")
+    if report.get("assistants"):
+        lines += ["", "By assistant:"]
+        for row in report["assistants"]:
+            lines.append(f"  [{row['status'].upper():>11}] {row['assistant']}: " + "; ".join(row["reasons"]) + ".")
+            lines += [f"                Note: {note}." for note in row["notes"]]
     fixes = recommendations(report)
     if fixes:
         lines += ["", "Fix next:"]
@@ -696,6 +844,11 @@ def main(argv: list[str] | None = None) -> int:
                         choices=[name for group in AI_AGENTS.values() for name in group],
                         help="identify as this AI crawler, to see what a site serves it "
                              "(for example OAI-SearchBot or PerplexityBot)")
+    parser.add_argument("--assistants", action="store_true",
+                        help="add a row per assistant (ChatGPT, Gemini, Claude and others), "
+                             "fetching the page as each one's search crawler")
+    parser.add_argument("--sitemap", metavar="URL",
+                        help="the sitemap's address, when it isn't at /sitemap.xml")
     parser.add_argument("--min-score", type=int, default=0,
                         help="exit with status 1 if any page scores below this")
     args = parser.parse_args(argv)
@@ -704,7 +857,7 @@ def main(argv: list[str] | None = None) -> int:
     reports, status = [], 0
     for url in args.urls:
         try:
-            reports.append(audit(url, args.expect, site, args.fetch_as))
+            reports.append(audit(url, args.expect, site, args.fetch_as, args.assistants, args.sitemap))
         except (ValueError, RuntimeError) as error:
             print(error, file=sys.stderr)
             status = 2

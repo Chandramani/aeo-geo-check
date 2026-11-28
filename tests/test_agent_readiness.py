@@ -33,6 +33,7 @@ PRODUCT_PAGE = """
 <h2>Who is it for?</h2><p>Runners who want one cushioned shoe for daily miles on pavement.</p>%s
 <h2>How does it fit?</h2><p>It runs true to size, with a roomy toe box.</p>
 <ul><li>Weight: 240 g</li><li>Drop: 8 mm</li><li>Upper: mesh</li></ul>
+<nav><a href="/shoes/trail">Trail</a> <a href="/shoes/track">Track</a> <a href="/returns">Returns</a></nav>
 </body></html>
 """ % BODY
 
@@ -76,12 +77,13 @@ class ScoreTests(unittest.TestCase):
         possible = sum(c["possible"] for c in report["categories"].values())
         self.assertEqual(possible, 76)  # no catalog (20) and no FAQ or product names to compare (4)
         failed = {n: ar.WEIGHTS[n] for n, r in report["checks"].items() if r["passed"] is False}
-        self.assertEqual(failed, {"Questions are asked and answered": 6,
+        self.assertEqual(failed, {"Links a crawler can follow": 4,
+                                  "Questions are asked and answered": 6,
                                   "Sections open with a direct answer": 8,
                                   "Lists or tables that can be lifted": 4,
                                   "Claims backed by figures and sources": 4,
                                   "Page metadata": 3, "Organization identity": 10})
-        self.assertEqual(report["score"], round(100 * (76 - 35) / 76))
+        self.assertEqual(report["score"], round(100 * (76 - 39) / 76))
 
     def test_javascript_only_page(self):
         report = audit(BARE_PAGE, robots=None, llms=None)
@@ -90,9 +92,10 @@ class ScoreTests(unittest.TestCase):
         self.assertFalse(checks["Headings give the page a clear structure"]["passed"])
         self.assertTrue(checks["AI search and user agents can fetch the page"]["passed"])
         self.assertIsNone(checks["Sections open with a direct answer"]["passed"])
-        self.assertEqual(report["categories"]["Access"], {"earned": 20, "possible": 30})
+        self.assertFalse(checks["Links a crawler can follow"]["passed"])
+        self.assertEqual(report["categories"]["Access"], {"earned": 18, "possible": 30})
         self.assertEqual(report["categories"]["Answers"], {"earned": 0, "possible": 25})
-        self.assertEqual(report["score"], round(100 * 20 / 65))
+        self.assertEqual(report["score"], round(100 * 18 / 65))
 
     def test_expect_product_makes_missing_product_data_fail(self):
         self.assertIsNone(audit(BARE_PAGE)["checks"]["Products readable by agents"]["passed"])
@@ -169,7 +172,18 @@ class AnswerTests(unittest.TestCase):
 
     def test_metadata_includes_language(self):
         page = ar.parse_page(PRODUCT_PAGE.replace('<html lang="en">', "<html>"))
-        self.assertEqual(ar.check_metadata(page)["detail"], "Missing: html lang")
+        self.assertEqual(ar.check_metadata(page)["detail"], "No html lang.")
+
+    def test_description_that_repeats_the_title_fails(self):
+        head = ('<title>Acme | Home</title><meta name="description" content="%s">'
+                '<meta property="og:title" content="%s"><link rel="canonical" href="https://acme.example/">')
+        html = '<html lang="en"><head>' + head + '</head><body></body></html>'
+        repeated = ar.check_metadata(ar.parse_page(html % ("Acme | Home", "Acme | Home")))
+        self.assertFalse(repeated["passed"])
+        self.assertIn("only repeats the title", repeated["detail"])
+        stale = ar.check_metadata(ar.parse_page(html % ("Running shoes and gear.", "Acme")))
+        self.assertTrue(stale["passed"])
+        self.assertIn("og:title ('Acme') differs", stale["detail"])
 
 
 def page_with(body, head=""):
@@ -261,6 +275,113 @@ class MarkupTests(unittest.TestCase):
         self.assertTrue(ar.check_questions(page_with("<h1>T</h1>"), [FAQ])["passed"])
 
 
+class DiscoveryTests(unittest.TestCase):
+    def test_links_to_other_pages_on_the_site_are_counted(self):
+        page = page_with('<a href="/a">A</a> <a href="b">B</a> <a href="https://acme.example/c?x=1">C</a>')
+        self.assertTrue(ar.check_links(page, URL)["passed"])
+
+    def test_links_that_lead_nowhere_new_do_not_count(self):
+        page = page_with('<a href="#top">Top</a> <a href="mailto:hi@acme.example">Mail</a> '
+                         '<a href="https://other.example/x">Out</a> <a href="/shoes">Self</a> '
+                         '<a href="/a">A</a> <a href="/a">A again</a>')
+        result = ar.check_links(page, URL)
+        self.assertFalse(result["passed"])
+        self.assertIn("1 links", result["detail"])
+
+    def test_sitemap_must_be_findable_by_a_crawler(self):
+        xml = "<?xml version='1.0'?><sitemapindex></sitemapindex>"
+        self.assertEqual(ar.check_sitemap(OPEN_ROBOTS, None)["detail"], "Sitemap declared in robots.txt.")
+        self.assertEqual(ar.check_sitemap(None, xml)["detail"], "Sitemap found at /sitemap.xml.")
+        hidden = ar.check_sitemap("User-agent: *\nAllow: /\n", None,
+                                  ("https://acme.example/portal/sitemapindex.xml", xml))
+        self.assertFalse(hidden["passed"])
+        self.assertIn("a crawler can't find it", hidden["detail"])
+        self.assertIn("Sitemap: https://acme.example/portal/sitemapindex.xml", hidden["fix"])
+        wrong = ar.check_sitemap(None, None, ("https://acme.example/x.xml", "<html>Not found</html>"))
+        self.assertIn("is not a sitemap", wrong["detail"])
+        declared = ar.check_sitemap(OPEN_ROBOTS, None, ("https://acme.example/x.xml", xml))
+        self.assertTrue(declared["passed"])
+
+
+ALL = {a["search"]: 900 for a in ar.ASSISTANTS}
+
+
+def by_name(rows):
+    return {row["assistant"]: row for row in rows}
+
+
+class AssistantTests(unittest.TestCase):
+    def test_everything_open_is_ready_for_all(self):
+        rows = ar.assistant_readiness(OPEN_ROBOTS, URL, set(), ALL)
+        self.assertEqual({row["status"] for row in rows}, {"ready"})
+        self.assertEqual([row["assistant"] for row in rows][:3],
+                         ["ChatGPT", "Gemini and Google AI answers", "Claude"])
+        self.assertIn("OAI-SearchBot may crawl it and is served 900 words", rows[0]["reasons"][0])
+
+    def test_blocking_one_search_crawler_blocks_only_that_assistant(self):
+        robots = "User-agent: Claude-SearchBot\nDisallow: /\n\nUser-agent: *\nAllow: /\n"
+        rows = by_name(ar.assistant_readiness(robots, URL, set(), ALL))
+        self.assertEqual(rows["Claude"]["status"], "blocked")
+        self.assertEqual(rows["ChatGPT"]["status"], "ready")
+
+    def test_training_block_is_a_note_not_a_limit(self):
+        robots = "User-agent: GPTBot\nDisallow: /\n\nUser-agent: ClaudeBot\nDisallow: /\n"
+        rows = by_name(ar.assistant_readiness(robots, URL, set(), ALL))
+        self.assertEqual(rows["ChatGPT"]["status"], "ready")
+        self.assertIn("GPTBot is blocked", rows["ChatGPT"]["notes"][0])
+        self.assertEqual(rows["Perplexity"]["notes"], [])
+
+    def test_user_agent_block_and_google_extended_limit(self):
+        robots = ("User-agent: ChatGPT-User\nDisallow: /\n\n"
+                  "User-agent: Google-Extended\nDisallow: /\n")
+        rows = by_name(ar.assistant_readiness(robots, URL, set(), ALL))
+        self.assertEqual(rows["ChatGPT"]["status"], "limited")
+        self.assertEqual(rows["Gemini and Google AI answers"]["status"], "limited")
+        self.assertIn("Gemini app", rows["Gemini and Google AI answers"]["reasons"][0])
+        self.assertEqual(rows["Claude"]["status"], "ready")
+
+    def test_empty_page_for_one_crawler_limits_that_assistant(self):
+        served = dict(ALL, **{"Claude-SearchBot": 0, "PerplexityBot": None})
+        rows = by_name(ar.assistant_readiness(OPEN_ROBOTS, URL, set(), served))
+        self.assertEqual(rows["Claude"]["status"], "limited")
+        self.assertIn("only 0 words are served to Claude-SearchBot", rows["Claude"]["reasons"])
+        self.assertEqual(rows["Perplexity"]["status"], "blocked")
+        self.assertEqual(rows["ChatGPT"]["status"], "ready")
+
+    def test_empty_page_for_a_crawler_that_runs_javascript_is_unconfirmed(self):
+        rows = by_name(ar.assistant_readiness(OPEN_ROBOTS, URL, set(), dict(ALL, Googlebot=0)))
+        google = rows["Gemini and Google AI answers"]
+        self.assertEqual(google["status"], "unconfirmed")
+        self.assertIn("runs JavaScript", google["reasons"][0])
+        blocked = by_name(ar.assistant_readiness("User-agent: Googlebot\nDisallow: /\n", URL, set(),
+                                                 dict(ALL, Googlebot=0)))
+        self.assertEqual(blocked["Gemini and Google AI answers"]["status"], "blocked")
+
+    def test_noindex_blocks_everyone_and_nosnippet_limits_everyone(self):
+        self.assertEqual({r["status"] for r in ar.assistant_readiness(None, URL, {"noindex"}, ALL)}, {"blocked"})
+        self.assertEqual({r["status"] for r in ar.assistant_readiness(None, URL, {"nosnippet"}, ALL)}, {"limited"})
+
+    def test_command_line_fetches_as_each_search_crawler(self):
+        seen = []
+
+        def fake_response(url, timeout=10.0, user_agent=None):
+            seen.append(user_agent)
+            shell = "<html><body><div id='app'></div></body></html>"
+            return (PRODUCT_PAGE if user_agent and "OAI-SearchBot" in user_agent else shell, {})
+
+        out = io.StringIO()
+        with mock.patch.object(ar, "fetch_response", fake_response), \
+             mock.patch.object(ar, "fetch", lambda url, **kw: None), \
+             contextlib.redirect_stdout(out):
+            self.assertEqual(ar.main([URL, "--assistants"]), 0)
+        self.assertEqual(len(seen), 1 + len(ar.ASSISTANTS))
+        text = out.getvalue()
+        self.assertIn("By assistant:", text)
+        self.assertRegex(text, r"\[ +READY\] ChatGPT: OAI-SearchBot may crawl it")
+        self.assertRegex(text, r"\[ +LIMITED\] Claude: only 0 words are served to Claude-SearchBot")
+        self.assertIn("[UNCONFIRMED] Gemini and Google AI answers", text)
+
+
 class CatalogTests(unittest.TestCase):
     PAGE = ar.parse_page("<html></html>")
 
@@ -299,7 +420,7 @@ class ReportTests(unittest.TestCase):
     def test_recommendations_are_ordered_by_points(self):
         report = audit(BARE_PAGE, robots="User-agent: *\nDisallow: /\n", llms=None)
         fixes = ar.recommendations(report)
-        self.assertEqual(fixes[0]["points"], 12)
+        self.assertEqual(fixes[0]["points"], 10)
         self.assertEqual([f["points"] for f in fixes], sorted((f["points"] for f in fixes), reverse=True))
         text = ar.format_report(report)
         self.assertIn("Fix next:", text)
