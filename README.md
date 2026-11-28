@@ -274,7 +274,7 @@ The command exits with status 1 when the appearance rate is below the minimum, s
 - **Answers vary.** One run per prompt is a snapshot. Use `runs_per_prompt` of 3 or more before drawing conclusions from small differences.
 - **Name matching is literal.** A brand whose name is a common word ("Dock", "Notion") will match unrelated uses of that word. Check the workbook, and prefer distinctive aliases and domains.
 - **Being named is not being recommended.** The count says the brand appeared. The model's note on each answer says how it was described, and that note is a judgment, not a count.
-- **It costs money.** Each prompt on each engine is a paid call, most with web search. Ten prompts on three engines is 30 calls plus one to interpret them. `--dry-run` shows the plan, and `--max-calls` (200 by default) refuses a bigger run.
+- **It costs money.** Each prompt on each engine is a paid call, most with web search. Ten prompts on three engines is 30 calls plus one to interpret them. `--dry-run` shows the plan, and `--max-calls` (200 by default) refuses a bigger run. `--prompts 3,20-25` asks only those prompts and writes the report to its own folder, which is the cheap way to try new prompts.
 
 ## Design choices
 

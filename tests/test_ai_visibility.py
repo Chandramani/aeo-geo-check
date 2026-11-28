@@ -541,6 +541,25 @@ class CommandLineTests(unittest.TestCase):
         self.assertRegex(out, r"ChatGPT .*key found")
         self.assertRegex(out, r"Claude .*ANTHROPIC_API_KEY NOT SET")
 
+    def test_a_subset_of_prompts_keeps_its_numbers_and_gets_its_own_folder(self):
+        cfg = av.select_prompts(config(prompts=["One?", "Two?", "Three?", "Four?"]), "2, 4-4")
+        self.assertEqual([p["id"] for p in cfg["prompts"]], [2, 4])
+        for bad in ("9", "two", ""):
+            with self.assertRaises(av.ConfigError):
+                av.select_prompts(config(prompts=["One?", "Two?"]), bad)
+        with mock.patch.dict(os.environ, {}, clear=True):
+            status, out, _ = self.run_cli("run", "--config", ROOT / "visibility_config.example.json", "--prompts", "2-3",
+                                          "--dry-run", "--env", "none")
+        self.assertIn("2 prompts x 3 engines x 1 run(s) = 6 calls, plus 1 call to interpret", out)
+        real_run = av.run
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+                av, "run", lambda cfg, pause_seconds=0: real_run(cfg, ask=lambda prompt, engine: {"text": "Bigco.", "sources": [], "model": "m"},
+                                                                 log=lambda line: None)):
+            status, out, _ = self.run_cli("run", "--config", ROOT / "visibility_config.example.json", "--prompts", "2-3",
+                                          "--no-analysis", "--env", "none", "--out-dir", tmp)
+            self.assertEqual(status, 0)
+            self.assertEqual(len(list(Path(tmp).glob("northwind-enable-*-prompts-2-3/report.html"))), 1)
+
     def test_call_budget_and_missing_config(self):
         status, _, err = self.run_cli("run", "--config", ROOT / "visibility_config.example.json", "--max-calls", 5, "--env", "none")
         self.assertEqual(status, 2)

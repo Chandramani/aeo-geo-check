@@ -142,6 +142,21 @@ def validate_config(config: dict) -> dict:
     return config
 
 
+def select_prompts(config: dict, spec: str) -> dict:
+    """Keep only the prompts named in a spec such as "3,20-25". Prompts keep their numbers."""
+    wanted = set()
+    for part in filter(None, (piece.strip() for piece in spec.split(","))):
+        match = re.fullmatch(r"(\d+)(?:\s*-\s*(\d+))?", part)
+        if not match:
+            raise ConfigError(f"--prompts takes numbers and ranges such as 3,20-25, not {part!r}.")
+        wanted.update(range(int(match[1]), int(match[2] or match[1]) + 1))
+    unknown = sorted(wanted - {p["id"] for p in config["prompts"]})
+    if unknown or not wanted:
+        raise ConfigError(f"--prompts names prompts that are not in the config: {unknown}. It has 1 to {len(config['prompts'])}.")
+    config["prompts"] = [p for p in config["prompts"] if p["id"] in wanted]
+    return config
+
+
 def planned_calls(config: dict) -> int:
     return len(config["prompts"]) * len(config["engines"]) * int(config["runs_per_prompt"])
 
@@ -1046,6 +1061,8 @@ def main(argv: list[str] | None = None) -> int:
     runner.add_argument("--config", default="visibility_config.json")
     runner.add_argument("--env", default=".env", help="file of KEY=VALUE lines holding the API keys")
     runner.add_argument("--out-dir", default="visibility_results")
+    runner.add_argument("--prompts", default="", help="ask only these prompts, by number: for example 3,20-25. "
+                        "The report goes to its own folder")
     runner.add_argument("--dry-run", action="store_true", help="show what would be asked, and call nothing")
     runner.add_argument("--max-calls", type=int, default=200, help="refuse to run if more calls than this are planned")
     runner.add_argument("--no-analysis", action="store_true", help="write the report by rules, without a model")
@@ -1075,6 +1092,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             load_env(args.env)
             config = load_config(args.config)
+            if args.prompts:
+                select_prompts(config, args.prompts)
             calls = planned_calls(config)
             judged = config["analysis"].get("judge_branded", True) and any(
                 first_mention(p["text"], config["brand"]) is not None for p in config["prompts"])
@@ -1096,7 +1115,8 @@ def main(argv: list[str] | None = None) -> int:
             results = run(config, pause_seconds=args.pause)
             narrative = interpret(results, compute(results), enabled=not args.no_analysis)
             slug = re.sub(r"[^a-z0-9]+", "-", config["brand"]["name"].lower()).strip("-")
-            written = write_outputs(results, Path(args.out_dir) / f"{slug}-{results['created'][:10]}", narrative)
+            subset = "-prompts-" + re.sub(r"[^0-9-]+", "_", args.prompts.replace(" ", "")) if args.prompts else ""
+            written = write_outputs(results, Path(args.out_dir) / f"{slug}-{results['created'][:10]}{subset}", narrative)
     except (ConfigError, OSError, json.JSONDecodeError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 2
