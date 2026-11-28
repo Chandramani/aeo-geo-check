@@ -104,7 +104,15 @@ def validate_config(config: dict) -> dict:
     prompts = config.get("prompts") or []
     if not prompts:
         raise ConfigError("At least one prompt is required.")
-    config["prompts"] = [{"id": n, "text": p if isinstance(p, str) else p["text"]} for n, p in enumerate(prompts, start=1)]
+    # A prompt is a string, or {"text": ..., "dimension": ...} to say what kind of question it is.
+    config["prompts"] = [{"id": n, "text": p if isinstance(p, str) else p["text"],
+                          "dimension": "" if isinstance(p, str) else str(p.get("dimension", "")).strip()}
+                         for n, p in enumerate(prompts, start=1)]
+    if any(not p["text"].strip() for p in config["prompts"]):
+        raise ConfigError("A prompt is empty.")
+    repeated = [text for text, count in Counter(p["text"].strip().lower() for p in config["prompts"]).items() if count > 1]
+    if repeated:
+        raise ConfigError(f"The same prompt appears more than once: {repeated[0]!r}")
     engines = config.get("engines") or []
     if not engines:
         raise ConfigError("At least one engine is required.")
@@ -303,7 +311,7 @@ def compute(results: dict) -> dict:
     prompts = {}
     for prompt in config["prompts"]:
         prompts[prompt["id"]] = {
-            "id": prompt["id"], "text": prompt["text"],
+            "id": prompt["id"], "text": prompt["text"], "dimension": prompt.get("dimension", ""),
             "branded": first_mention(prompt["text"], brand) is not None,
             "names": [c["name"] for c in competitors if first_mention(prompt["text"], c) is not None],
             "cells": {label: {"answers": 0, "mentioned": 0, "first": 0, "errors": 0} for label in engines},
@@ -343,6 +351,14 @@ def compute(results: dict) -> dict:
                 "responses_excluding_those": sum(entry["name"] in row["brands"] for row in outside),
                 "counted_excluding_those": len(outside)}
 
+    dimensions = []
+    for name in dict.fromkeys(p["dimension"] for p in counted_prompts if p["dimension"]):
+        ids = [p["id"] for p in counted_prompts if p["dimension"] == name]
+        rows_in = [row for row in counted if row["prompt_id"] in ids]
+        hits = sum(row["mentioned"] for row in rows_in)
+        dimensions.append({"dimension": name, "prompts": ids, "counted": len(rows_in), "appeared": hits,
+                           "rate": hits / len(rows_in) if rows_in else 0.0})
+
     domains, when_missing = Counter(), Counter()
     brand_domains = {d.lower().removeprefix("www.") for d in brand.get("domains", [])}
     brand_cited = 0
@@ -366,6 +382,7 @@ def compute(results: dict) -> dict:
         "by_engine": {label: {"counted": sum(r["engine"] == label for r in counted),
                               "appeared": sum(r["engine"] == label for r in appeared),
                               "first": sum(r["engine"] == label and r["first"] for r in counted)} for label in engines},
+        "by_dimension": dimensions,
         "prompts": list(prompts.values()), "rows": rows,
         "top_competitors": [c["name"] for c in sorted(competitors, key=lambda c: -sum(
             c["name"] in row["brands"] for row in counted))][:int(config.get("report", {}).get("competitor_columns", 3))],
@@ -413,6 +430,11 @@ def rule_insights(metrics: dict) -> dict:
     gap = f"{brand} is absent from every engine on {len(absent)} of {len(counted)} prompts ({_ids(absent)})."
     if everywhere:
         gap += f" It appears on every engine for {_ids(everywhere)}."
+    ranked = sorted(metrics["by_dimension"], key=lambda d: d["rate"])
+    if len(ranked) >= 2:
+        weakest, strongest = ranked[0], ranked[-1]
+        gap += (f" By kind of question it is weakest on {weakest['dimension']} ({weakest['appeared']} of {weakest['counted']}) "
+                f"and strongest on {strongest['dimension']} ({strongest['appeared']} of {strongest['counted']}).")
     proof_parts = []
     for c in metrics["competitors"][:3]:
         part = f"{c['name']} appears in {c['responses']} of {metrics['counted']} responses"
@@ -445,9 +467,13 @@ def facts(metrics: dict) -> str:
                      f"{c['responses_excluding_those']} of {c['counted_excluding_those']}")
     for label, e in metrics["by_engine"].items():
         lines.append(f"Engine {label}: brand in {e['appeared']} of {e['counted']} responses, named first in {e['first']}")
+    for d in metrics["by_dimension"]:
+        lines.append(f"Dimension \"{d['dimension']}\" ({_ids(d['prompts'])}): brand in {d['appeared']} of {d['counted']} "
+                     f"responses ({_percent(d['rate'], 0)})")
     for p in metrics["prompts"]:
         cells = ", ".join(f"{label} {'M' if c['mentioned'] else 'NM'}" for label, c in p["cells"].items())
-        lines.append(f"Q{p['id']}{' (excluded, names the brand)' if p['branded'] else ''}: {cells}")
+        kind = f" [{p['dimension']}]" if p["dimension"] else ""
+        lines.append(f"Q{p['id']}{kind}{' (excluded, names the brand)' if p['branded'] else ''}: {cells}")
     return "\n".join(lines)
 
 
@@ -479,7 +505,7 @@ Rules:
 Sections:
 - headline: one sentence, the single most important finding, under 90 characters.
 - alert: one sentence with the key count for the brand against the leading competitors.
-- positioning_gap: 2 to 3 sentences on which kinds of question the brand is absent from and where it is strongest.
+- positioning_gap: 2 to 3 sentences on which kinds of question the brand is absent from and where it is strongest. Use the dimension counts when they are given.
 - competitor_proof: 2 to 3 sentences on which competitors appear most, including the figures that exclude prompts naming them.
 - peer_signal: 2 to 3 sentences on how the engines differ, where the brand is named first, and how it is described (including pricing if answers state it).
 - response_notes: one entry per counted response, with how the brand was described in a few words (or "not mentioned") and whether it was recommended.
@@ -602,7 +628,7 @@ h2 i{font-style:normal;color:var(--bad);font-size:11px}h2 span{margin-left:auto;
 table{width:100%;border-collapse:collapse;font-size:12px}th{background:var(--ink);color:#fff;font-size:10px;letter-spacing:.05em;text-transform:uppercase;padding:7px 8px;text-align:left}
 th.e,td.e{text-align:center;width:74px}th.c{background:#3a4a66}td.c{color:var(--muted);font-variant-numeric:tabular-nums}td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}tr:nth-child(even) td{background:#fafbfd}
 .num{display:inline-block;width:18px;height:18px;line-height:18px;border-radius:50%;background:var(--bad);color:#fff;font-size:10px;text-align:center}
-.num.x{background:#7c8798}.m{color:var(--good);font-weight:600}.nm{color:var(--bad);font-weight:600}.ex{color:var(--muted);font-size:11px;text-align:center}
+.num.x{background:#7c8798}.dim{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-top:2px}.m{color:var(--good);font-weight:600}.nm{color:var(--bad);font-weight:600}.ex{color:var(--muted);font-size:11px;text-align:center}
 .three{display:grid;grid-template-columns:repeat(3,1fr);background:var(--panel);border:1px solid var(--line);border-radius:10px}
 .three div{padding:14px;border-left:1px solid var(--line)}.three div:first-child{border-left:0}
 .three h3{margin:0 0 6px;font-size:11px;letter-spacing:.05em;text-transform:uppercase}.three p{margin:0;font-size:12px;color:#3d4a61}
@@ -659,7 +685,8 @@ def build_html(results: dict, metrics: dict, narrative: dict, sample: bool = Fal
             cells = "".join(_cell(p["cells"][label], runs) for label in engines)
             rivals = "".join(f'<td class="e c">{p["named"][name]}/{p["answers"]}</td>' if p["answers"] else '<td class="e c"></td>'
                              for name in top)
-            prompt_rows.append(f'<tr><td><span class="num">{p["id"]}</span></td><td>{esc(p["text"])}</td>{cells}{rivals}</tr>')
+            kind = f'<div class="dim">{esc(p["dimension"])}</div>' if p["dimension"] else ""
+            prompt_rows.append(f'<tr><td><span class="num">{p["id"]}</span></td><td>{esc(p["text"])}{kind}</td>{cells}{rivals}</tr>')
 
     notes = {(n["prompt_id"], n["engine"]): n for n in narrative.get("response_notes", [])}
     answers = []
@@ -762,14 +789,17 @@ def build_workbook(results: dict, metrics: dict, narrative: dict, path: str | Pa
 
     engines = metrics["engines"]
     rivals = [c["name"] for c in metrics["competitors"]]   # every competitor gets a column, most-mentioned first
-    sheet("Prompts", ["No.", "Prompt", "Counted", *[f"{metrics['brand']} on {e}" for e in engines],
+    sheet("Prompts", ["No.", "Prompt", "Dimension", "Counted", *[f"{metrics['brand']} on {e}" for e in engines],
                       *[f"{name}: answers naming it" for name in rivals]], [
-        [p["id"], p["text"], "no, names the brand" if p["branded"] else "yes",
+        [p["id"], p["text"], p["dimension"], "no, names the brand" if p["branded"] else "yes",
          *[("" if p["branded"] else ("no answer" if not p["cells"][e]["answers"] else
             ("M" if p["cells"][e]["mentioned"] else "NM") if metrics["runs_per_prompt"] == 1 else
             f"{p['cells'][e]['mentioned']}/{p['cells'][e]['answers']}")) for e in engines],
          *[("" if p["branded"] or not p["answers"] else f"{p['named'][name]}/{p['answers']}") for name in rivals]]
-        for p in metrics["prompts"]], [6, 90, 20, *[16] * len(engines), *[18] * len(rivals)], wrap=(1,))
+        for p in metrics["prompts"]], [6, 90, 24, 20, *[16] * len(engines), *[18] * len(rivals)], wrap=(1,))
+    sheet("Dimensions", ["Kind of question", "Prompts", "Counted responses", f"Responses naming {metrics['brand']}", "Appearance rate"],
+          [[d["dimension"], _ids(d["prompts"]), d["counted"], d["appeared"], round(d["rate"], 4)]
+           for d in sorted(metrics["by_dimension"], key=lambda d: d["rate"])], [34, 30, 20, 30, 18])
 
     notes = {(n["prompt_id"], n["engine"]): n for n in narrative.get("response_notes", [])}
     prompt_text = {p["id"]: p["text"] for p in metrics["prompts"]}

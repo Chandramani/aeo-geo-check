@@ -4,3 +4,5 @@ __pycache__/
 .env
 visibility_config.json
 visibility_results/
+.idea/
+.venv/

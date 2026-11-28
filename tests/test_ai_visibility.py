@@ -181,6 +181,43 @@ class ComputeTests(unittest.TestCase):
         self.assertEqual(av.wilson_interval(0, 10)[0], 0.0)
 
 
+class DimensionTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = config(prompts=[{"text": "Best tools for sales teams?", "dimension": "Category"},
+                                   {"text": "Alternatives to Bigco?", "dimension": "Alternatives"},
+                                   {"text": "Tools for onboarding reps?", "dimension": "Category"},
+                                   "What is Acme Hub?"])
+        answers = {(1, "ChatGPT"): "Acme Hub and Bigco.", (1, "Claude"): "Bigco.", (2, "ChatGPT"): "Acme Hub.",
+                   (2, "Claude"): "Acme Hub or Rival One.", (3, "ChatGPT"): "Bigco.", (3, "Claude"): "Rival One."}
+        self.results = results_from(answers, self.cfg)
+        self.m = av.compute(self.results)
+
+    def test_prompts_keep_their_dimension_and_plain_strings_have_none(self):
+        self.assertEqual([p["dimension"] for p in self.cfg["prompts"]], ["Category", "Alternatives", "Category", ""])
+
+    def test_appearance_is_broken_down_by_dimension(self):
+        self.assertEqual(self.m["by_dimension"], [
+            {"dimension": "Category", "prompts": [1, 3], "counted": 4, "appeared": 1, "rate": 0.25},
+            {"dimension": "Alternatives", "prompts": [2], "counted": 2, "appeared": 2, "rate": 1.0}])
+        self.assertIn('Dimension "Category" (Q1, Q3): brand in 1 of 4 responses (25%)', av.facts(self.m))
+        self.assertIn("weakest on Category (1 of 4) and strongest on Alternatives (2 of 2)",
+                      av.rule_insights(self.m)["positioning_gap"])
+
+    def test_dimension_shows_in_the_report_and_workbook(self):
+        from openpyxl import load_workbook
+        self.assertIn('<div class="dim">Alternatives</div>', av.build_html(self.results, self.m, av.rule_narrative(self.m)))
+        with tempfile.TemporaryDirectory() as tmp:
+            book = load_workbook(av.write_outputs(self.results, tmp)["paths"]["workbook"])
+            self.assertEqual(list(book["Dimensions"].values)[1], ("Category", "Q1, Q3", 4, 1, 0.25))
+            self.assertEqual(list(book["Prompts"].values)[2][2], "Alternatives")
+
+    def test_repeated_and_empty_prompts_are_rejected(self):
+        with self.assertRaises(av.ConfigError):
+            config(prompts=["Best tools?", "best tools?"])
+        with self.assertRaises(av.ConfigError):
+            config(prompts=["Best tools?", {"text": "  "}])
+
+
 class NarrativeTests(unittest.TestCase):
     def setUp(self):
         self.results = results_from(ANSWERS)
@@ -378,7 +415,7 @@ class OutputTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             written = av.write_outputs(self.results, tmp)
             book = load_workbook(written["paths"]["workbook"])
-            self.assertEqual(book.sheetnames, ["Summary", "Prompts", "Responses", "Competitors", "Sources", "Methodology"])
+            self.assertEqual(book.sheetnames, ["Summary", "Prompts", "Dimensions", "Responses", "Competitors", "Sources", "Methodology"])
             responses = list(book["Responses"].values)
             header = list(responses[0])
             self.assertEqual(len(responses), 7)
@@ -390,10 +427,10 @@ class OutputTests(unittest.TestCase):
             self.assertEqual(row["Answer"], "Instead of Bigco, consider Rival One or AcmeHub.")
             self.assertEqual(row["Brands named, in order"], "Bigco, Rival One, Acme Hub")
             prompts = list(book["Prompts"].values)
-            self.assertEqual(prompts[0][3:], ("Acme Hub on ChatGPT", "Acme Hub on Claude", "Bigco: answers naming it",
+            self.assertEqual(prompts[0][4:], ("Acme Hub on ChatGPT", "Acme Hub on Claude", "Bigco: answers naming it",
                                               "Rival One: answers naming it", "Nearby: answers naming it"))
-            self.assertEqual(prompts[1][3:], ("M", "NM", "2/2", "1/2", "1/2"))
-            self.assertEqual(prompts[3][2], "no, names the brand")
+            self.assertEqual(prompts[1][4:], ("M", "NM", "2/2", "1/2", "1/2"))
+            self.assertEqual(prompts[3][3], "no, names the brand")
             saved = json.loads(Path(written["paths"]["results"]).read_text())
             self.assertEqual(saved["analysis"]["source"], "rules")
             self.assertEqual(len(saved["responses"]), 6)

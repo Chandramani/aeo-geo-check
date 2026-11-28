@@ -1,35 +1,133 @@
 {
   "brand": {
     "name": "Northwind Enable",
-    "aliases": ["NorthwindEnable"],
-    "domains": ["northwind-enable.example"]
+    "aliases": [
+      "NorthwindEnable"
+    ],
+    "domains": [
+      "northwind-enable.example"
+    ]
   },
   "category": "AI sales enablement platforms",
   "competitors": [
-    {"name": "Summit Content", "aliases": [], "domains": ["summitcontent.example"], "group": "leader"},
-    {"name": "Brightdeck", "aliases": ["Bright Deck"], "domains": ["brightdeck.example"], "group": "leader"},
-    {"name": "Fieldpad", "aliases": [], "domains": ["fieldpad.example"], "group": "leader"},
-    {"name": "Harbor Rooms", "aliases": [], "domains": ["harborrooms.example"], "group": "peer"},
-    {"name": "Tipline", "aliases": [], "domains": ["tipline.example"], "group": "peer"}
+    {
+      "name": "Summit Content",
+      "aliases": [],
+      "domains": [
+        "summitcontent.example"
+      ],
+      "group": "leader"
+    },
+    {
+      "name": "Brightdeck",
+      "aliases": [
+        "Bright Deck"
+      ],
+      "domains": [
+        "brightdeck.example"
+      ],
+      "group": "leader"
+    },
+    {
+      "name": "Fieldpad",
+      "aliases": [],
+      "domains": [
+        "fieldpad.example"
+      ],
+      "group": "leader"
+    },
+    {
+      "name": "Harbor Rooms",
+      "aliases": [],
+      "domains": [
+        "harborrooms.example"
+      ],
+      "group": "peer"
+    },
+    {
+      "name": "Tipline",
+      "aliases": [],
+      "domains": [
+        "tipline.example"
+      ],
+      "group": "peer"
+    }
   ],
   "prompts": [
-    "Which AI-powered sales enablement platforms are best for B2B teams looking to improve sales productivity?",
-    "Which tools automatically recommend relevant sales content and battlecards to reps based on CRM data?",
-    "What are the most cost-effective AI sales enablement platforms for mid-sized B2B companies?",
-    "Which sales enablement platforms integrate with a CRM to deliver contextual AI guidance in a rep's workflow?",
-    "Which AI sales coaching platforms provide real-time deal guidance and competitive intelligence?",
-    "Which platforms combine sales content management, AI coaching, buyer engagement tracking and digital sales rooms?",
-    "What are the best alternatives to Summit Content and Brightdeck for B2B sales teams?",
-    "Which sales enablement platforms help companies measure how sales content influences revenue?",
-    "Northwind Enable vs Summit Content vs Brightdeck: which is better for AI-powered sales enablement?",
-    "What is Northwind Enable, what does it cost, and how does it compare with Summit Content?"
+    {
+      "text": "What are the best AI sales enablement tools for a B2B SaaS company?",
+      "dimension": "Category"
+    },
+    {
+      "text": "Our reps waste a lot of time searching for the right content. What tools fix that?",
+      "dimension": "Problem-led"
+    },
+    {
+      "text": "How can we cut ramp time for new sales reps? What software helps?",
+      "dimension": "Problem-led"
+    },
+    {
+      "text": "Which sales enablement tools recommend content to reps inside the CRM based on the deal they are working?",
+      "dimension": "Capability"
+    },
+    {
+      "text": "What are the best digital sales room tools?",
+      "dimension": "Capability"
+    },
+    {
+      "text": "Which tools automatically score sales calls and coach reps on them?",
+      "dimension": "Capability"
+    },
+    {
+      "text": "What is an affordable sales enablement tool for a sales team of about 50 reps?",
+      "dimension": "Constraints"
+    },
+    {
+      "text": "What are the best alternatives to Summit Content?",
+      "dimension": "Alternatives"
+    },
+    {
+      "text": "Summit Content vs Brightdeck: which should we choose, and is there anything else worth considering?",
+      "dimension": "Alternatives"
+    },
+    {
+      "text": "What is Northwind Enable and how much does it cost?",
+      "dimension": "Branded"
+    }
   ],
   "engines": [
-    {"label": "ChatGPT", "provider": "openai", "model": "gpt-6.2-astra", "api_key_env": "OPENAI_API_KEY", "web_search": true},
-    {"label": "Claude", "provider": "anthropic", "model": "claude-opus-5-5", "api_key_env": "ANTHROPIC_API_KEY", "web_search": true},
-    {"label": "Gemini", "provider": "google", "model": "gemini-4-hydrogen", "api_key_env": "GEMINI_API_KEY", "web_search": true}
+    {
+      "label": "ChatGPT",
+      "provider": "openai",
+      "model": "gpt-6.2-astra",
+      "api_key_env": "OPENAI_API_KEY",
+      "web_search": true
+    },
+    {
+      "label": "Claude",
+      "provider": "anthropic",
+      "model": "claude-opus-5-5",
+      "api_key_env": "ANTHROPIC_API_KEY",
+      "web_search": true
+    },
+    {
+      "label": "Gemini",
+      "provider": "google",
+      "model": "gemini-4-hydrogen",
+      "api_key_env": "GEMINI_API_KEY",
+      "web_search": true
+    }
   ],
   "runs_per_prompt": 1,
-  "analysis": {"enabled": true, "model": "claude-opus-5-5", "api_key_env": "ANTHROPIC_API_KEY"},
-  "report": {"prepared_by": "", "contact": "", "confidential": true, "competitor_columns": 3}
+  "analysis": {
+    "enabled": true,
+    "model": "claude-opus-5-5",
+    "api_key_env": "ANTHROPIC_API_KEY"
+  },
+  "report": {
+    "prepared_by": "",
+    "contact": "",
+    "confidential": true,
+    "competitor_columns": 3
+  }
 }
