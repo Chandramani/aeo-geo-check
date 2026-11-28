@@ -27,21 +27,25 @@ from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 
-# AI crawlers and agents, grouped by what blocking them costs. Vendors rename
-# these, so check their documentation before relying on this list.
+# AI crawlers and agents, grouped by what blocking them costs. Names checked
+# against OpenAI's, Anthropic's, Perplexity's and Google's crawler documentation
+# in November 2026. Vendors rename these, so check again before relying on it.
 AI_AGENTS = {
     # Build the indexes that AI answers are drawn from. Blocked here, a page
     # can't be cited. Googlebot and Bingbot are included because Google's and
     # Microsoft's AI answers are drawn from their search indexes.
     "search": ["OAI-SearchBot", "Claude-SearchBot", "PerplexityBot", "Googlebot", "Bingbot"],
-    # Fetch a page live because a person asked their assistant about it.
+    # Fetch a page live because a person asked their assistant about it. OpenAI
+    # and Perplexity say these fetches may not follow robots.txt, so a block
+    # here states a preference more than it enforces one.
     "user": ["ChatGPT-User", "Claude-User", "Perplexity-User"],
     # Collect training data. Blocking these is a policy choice and is reported
-    # but not scored.
+    # but not scored. Google-Extended is a robots.txt token, not a crawler: it
+    # controls Gemini training and grounding and has no effect on Google Search.
     "training": ["GPTBot", "ClaudeBot", "Google-Extended", "CCBot", "Applebot-Extended"],
 }
 
-USER_AGENT = "agent-readiness-check/0.2"
+USER_AGENT = "agent-readiness-check/0.3"
 MIN_WORDS_WITHOUT_JS = 100
 QUESTION = re.compile(r"(\?\s*$)|^(how|what|why|when|where|which|who|can|does|do|is|are|should)\b",
                       re.I)
@@ -49,6 +53,9 @@ ARTICLE_TYPES = {"Article", "NewsArticle", "BlogPosting", "TechArticle", "Report
 ANSWER_TYPES = {"FAQPage", "QAPage", "HowTo"}
 ORGANIZATION_TYPES = {"Organization", "Corporation", "LocalBusiness", "OnlineStore", "Brand"}
 SKIPPED_TAGS = {"script", "style", "noscript", "template", "svg"}
+BLOCK_TAGS = {"p", "div", "li", "ul", "ol", "table", "section", "blockquote", "dd"}
+ANSWER_WORDS = (8, 80)   # a direct answer: long enough to say something, short enough to quote
+FIGURE = re.compile(r"(?<![\w.])\d[\d,.]*%?")
 
 
 def fetch_response(url: str, timeout: float = 10.0) -> tuple[str, dict] | None:
@@ -81,6 +88,14 @@ class _PageParser(HTMLParser):
         self.jsonld_blocks: list[str] = []
         self.headings: list[tuple[int, str]] = []
         self.words = 0
+        self.text: list[str] = []           # visible text, for matching against structured data
+        self.sections: list[dict] = []      # one per h2/h3: heading and size of its first block
+        self.list_items = 0
+        self.table_rows = 0
+        self.links: list[tuple[str, bool]] = []   # (href, inside main or article)
+        self.has_main = False
+        self._main_depth = 0
+        self._block_words = 0
         self._in_title = False
         self._in_jsonld = False
         self._heading_level = 0
@@ -103,8 +118,18 @@ class _PageParser(HTMLParser):
             self._in_jsonld = True
             self._buffer = []
         elif tag in ("h1", "h2", "h3"):
+            self._close_block()
             self._heading_level = int(tag[1])
             self._buffer = []
+        elif tag in ("main", "article"):
+            self.has_main = True
+            self._main_depth += 1
+        elif tag == "li":
+            self.list_items += 1
+        elif tag == "tr":
+            self.table_rows += 1
+        elif tag == "a" and a.get("href"):
+            self.links.append((a["href"], self._main_depth > 0))
         if tag in SKIPPED_TAGS:
             self._skip_depth += 1
 
@@ -117,8 +142,26 @@ class _PageParser(HTMLParser):
             self._in_jsonld = False
             self.jsonld_blocks.append("".join(self._buffer))
         elif tag in ("h1", "h2", "h3") and self._heading_level:
-            self.headings.append((self._heading_level, " ".join("".join(self._buffer).split())))
+            text = " ".join("".join(self._buffer).split())
+            self.headings.append((self._heading_level, text))
+            if self._heading_level > 1:
+                self.sections.append({"heading": text, "first_block": None})
             self._heading_level = 0
+            self._block_words = 0
+        elif tag in ("main", "article") and self._main_depth:
+            self._main_depth -= 1
+        elif tag in BLOCK_TAGS:
+            self._close_block()
+
+    def _close_block(self) -> None:
+        """Record the size of the first block of text under the current section heading."""
+        if self.sections and self.sections[-1]["first_block"] is None and self._block_words:
+            self.sections[-1]["first_block"] = self._block_words
+        self._block_words = 0
+
+    def close(self) -> None:
+        super().close()
+        self._close_block()
 
     def handle_data(self, data):
         if self._in_title:
@@ -127,13 +170,17 @@ class _PageParser(HTMLParser):
             self._buffer.append(data)
         elif not self._skip_depth:
             self.words += len(data.split())
+            self.text.append(data)
             if self._heading_level:
                 self._buffer.append(data)
+            else:
+                self._block_words += len(data.split())
 
 
 def parse_page(html: str) -> _PageParser:
     parser = _PageParser()
     parser.feed(html)
+    parser.close()
     return parser
 
 
@@ -248,6 +295,11 @@ def check_questions(page: _PageParser, items: list[dict]) -> dict:
     """The page states questions and answers them, in markup or in its headings."""
     marked_up = sorted({t for item in items for t in _types(item) & ANSWER_TYPES})
     questions = [text for level, text in page.headings if level > 1 and QUESTION.search(text)]
+    incomplete = [q for q in _faq_questions(items, complete_only=False)
+                  if q not in _faq_questions(items)]
+    if incomplete:
+        return _check(False, f"FAQPage data has {len(incomplete)} question(s) with no name or no answer text.",
+                      "Give every Question a name and an acceptedAnswer with text.")
     if marked_up:
         return _check(True, "Structured data: " + ", ".join(marked_up) + ".")
     if len(questions) >= 2:
@@ -255,6 +307,104 @@ def check_questions(page: _PageParser, items: list[dict]) -> dict:
     return _check(False, f"No FAQPage, QAPage or HowTo data, and {len(questions)} question headings.",
                   "Phrase section headings as the questions people ask and answer each directly "
                   "underneath, or add FAQPage structured data.")
+
+
+def _faq_questions(items: list[dict], complete_only: bool = True) -> list[str]:
+    """Question names from FAQPage data. With complete_only, just those that also have answer text."""
+    names = []
+    for item in items:
+        if "FAQPage" not in _types(item):
+            continue
+        entities = item.get("mainEntity") or []
+        for question in entities if isinstance(entities, list) else [entities]:
+            if not isinstance(question, dict):
+                continue
+            answer = question.get("acceptedAnswer")
+            answer = answer[0] if isinstance(answer, list) and answer else answer
+            complete = bool(question.get("name")) and isinstance(answer, dict) and bool(answer.get("text"))
+            if complete or not complete_only:
+                names.append(str(question.get("name") or ""))
+    return names
+
+
+def check_direct_answers(page: _PageParser) -> dict:
+    """Sections open with a short, direct answer that can be quoted on its own.
+
+    Looks at the first block of text under each h2/h3. If the page has question
+    headings, only those sections are judged. Passes when at least half open
+    with a block of 8 to 80 words. Not applicable to a page with no sections.
+    """
+    sections = [s for s in page.sections if s["heading"]]
+    asked = [s for s in sections if QUESTION.search(s["heading"])]
+    judged = asked or sections
+    if not judged:
+        return _check(None, "No sections to judge.")
+    low, high = ANSWER_WORDS
+    direct = [s for s in judged if s["first_block"] is not None and low <= s["first_block"] <= high]
+    kind = "question sections" if asked else "sections"
+    detail = f"{len(direct)} of {len(judged)} {kind} open with an answer of {low} to {high} words."
+    if 2 * len(direct) >= len(judged):
+        return _check(True, detail)
+    slow = next(s for s in judged if s not in direct)
+    size = "no text" if slow["first_block"] is None else f"{slow['first_block']} words"
+    return _check(False, detail + f" For example, {slow['heading']!r} opens with {size}.",
+                  f"Start each section with an answer of {low} to {high} words, then add the detail. "
+                  "Answer engines quote the passage right under the heading.")
+
+
+def check_extractable_formats(page: _PageParser) -> dict:
+    """The page has a list or a table, which answer engines lift as steps and comparisons."""
+    found = []
+    if page.list_items >= 3:
+        found.append(f"{page.list_items} list items")
+    if page.table_rows >= 2:
+        found.append(f"{page.table_rows} table rows")
+    if found:
+        return _check(True, "Found " + " and ".join(found) + ".")
+    return _check(False, "No list with 3 or more items, and no table.",
+                  "Put steps in a numbered list and comparisons in a table.")
+
+
+def check_evidence(page: _PageParser, url: str, is_product: bool) -> dict:
+    """Claims are backed by figures and by links to sources. Not applicable to product pages."""
+    if is_product:
+        return _check(None, "Not applicable to product pages.")
+    host = urlparse(url).netloc.lower().removeprefix("www.")
+    links = [href for href, in_main in page.links if in_main or not page.has_main]
+    external = {urlparse(href).netloc.lower().removeprefix("www.") for href in links
+                if href.startswith(("http://", "https://"))} - {host, ""}
+    figures = len(FIGURE.findall(" ".join(page.text)))
+    missing = []
+    if not external:
+        missing.append("no links to outside sources")
+    if figures < 3:
+        missing.append(f"{figures} figures (expected at least 3)")
+    where = " in the main content" if page.has_main else ""
+    if missing:
+        return _check(False, "; ".join(missing).capitalize() + where + ".",
+                      "Support claims with specific numbers and link to the sources. Pages that "
+                      "cite sources and give statistics are quoted more often in AI answers.")
+    return _check(True, f"Links to {len(external)} outside source(s) and {figures} figures{where}.")
+
+
+def check_markup_matches_page(page: _PageParser, items: list[dict]) -> dict:
+    """What the structured data says is also in the visible text.
+
+    Checks FAQ question names and product names. Not applicable when the page
+    has neither.
+    """
+    claimed = [name for name in _faq_questions(items) if name]
+    claimed += [str(p["name"]) for p in _products(items) if p.get("name")]
+    if not claimed:
+        return _check(None, "No FAQ or product data to compare.")
+    visible = " ".join(" ".join(page.text).split()).lower()
+    hidden = [name for name in claimed if " ".join(name.split()).lower() not in visible]
+    if hidden:
+        return _check(False, f"{len(hidden)} of {len(claimed)} names in the structured data are not "
+                             f"in the visible text, such as {hidden[0]!r}.",
+                      "Show on the page what the structured data says. Search engines ignore "
+                      "structured data that doesn't match the visible content.")
+    return _check(True, f"All {len(claimed)} FAQ and product names appear in the visible text.")
 
 
 def check_metadata(page: _PageParser) -> dict:
@@ -401,15 +551,19 @@ def _offer_has(product: dict, field: str) -> bool:
 
 # (category, check name, points). Points add up to 100 when every check applies.
 CHECKS = [
-    ("Access", "AI search and user agents can fetch the page", 15),
-    ("Access", "Page can be indexed and quoted", 10),
+    ("Access", "AI search and user agents can fetch the page", 12),
+    ("Access", "Page can be indexed and quoted", 8),
     ("Access", "Content readable without JavaScript", 5),
     ("Access", "Sitemap", 5),
-    ("Answers", "Headings give the page a clear structure", 10),
-    ("Answers", "Questions are asked and answered", 10),
-    ("Answers", "Page metadata", 5),
-    ("Answers", "llms.txt", 5),
-    ("Answers", "Articles are dated and attributed", 5),
+    ("Answers", "Headings give the page a clear structure", 6),
+    ("Answers", "Questions are asked and answered", 6),
+    ("Answers", "Sections open with a direct answer", 8),
+    ("Answers", "Lists or tables that can be lifted", 4),
+    ("Answers", "Claims backed by figures and sources", 4),
+    ("Answers", "Structured data matches the visible page", 4),
+    ("Answers", "Page metadata", 3),
+    ("Answers", "llms.txt", 2),
+    ("Answers", "Articles are dated and attributed", 3),
     ("Identity", "Organization identity", 10),
     ("Catalog", "Products readable by agents", 15),
     ("Catalog", "Product detail for matching and comparison", 5),
@@ -436,6 +590,10 @@ def audit_content(url: str, html: str, robots_txt: str | None, llms_txt: str | N
         check_sitemap(robots_txt, sitemap_xml),
         check_structure(page),
         check_questions(page, items),
+        check_direct_answers(page),
+        check_extractable_formats(page),
+        check_evidence(page, url, _is_product_page(page, items, expect)),
+        check_markup_matches_page(page, items),
         check_metadata(page),
         check_llms_txt(llms_txt),
         check_dated_and_attributed(page, items),

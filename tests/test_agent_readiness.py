@@ -30,8 +30,9 @@ PRODUCT_PAGE = """
 </script>
 </head><body>
 <h1>Road Runner</h1>
-<h2>Who is it for?</h2>%s
-<h2>How does it fit?</h2><p>True to size.</p>
+<h2>Who is it for?</h2><p>Runners who want one cushioned shoe for daily miles on pavement.</p>%s
+<h2>How does it fit?</h2><p>It runs true to size, with a roomy toe box.</p>
+<ul><li>Weight: 240 g</li><li>Drop: 8 mm</li><li>Upper: mesh</li></ul>
 </body></html>
 """ % BODY
 
@@ -73,11 +74,14 @@ class ScoreTests(unittest.TestCase):
         self.assertNotIn("Catalog", report["categories"])
         self.assertIsNone(report["checks"]["Products readable by agents"]["passed"])
         possible = sum(c["possible"] for c in report["categories"].values())
-        self.assertEqual(possible, 80)
-        failed = {n for n, r in report["checks"].items() if r["passed"] is False}
-        self.assertEqual(failed, {"Questions are asked and answered", "Page metadata",
-                                  "Organization identity"})  # 10 + 5 + 10 points
-        self.assertEqual(report["score"], round(100 * 55 / 80))
+        self.assertEqual(possible, 76)  # no catalog (20) and no FAQ or product names to compare (4)
+        failed = {n: ar.WEIGHTS[n] for n, r in report["checks"].items() if r["passed"] is False}
+        self.assertEqual(failed, {"Questions are asked and answered": 6,
+                                  "Sections open with a direct answer": 8,
+                                  "Lists or tables that can be lifted": 4,
+                                  "Claims backed by figures and sources": 4,
+                                  "Page metadata": 3, "Organization identity": 10})
+        self.assertEqual(report["score"], round(100 * (76 - 35) / 76))
 
     def test_javascript_only_page(self):
         report = audit(BARE_PAGE, robots=None, llms=None)
@@ -85,7 +89,10 @@ class ScoreTests(unittest.TestCase):
         self.assertFalse(checks["Content readable without JavaScript"]["passed"])
         self.assertFalse(checks["Headings give the page a clear structure"]["passed"])
         self.assertTrue(checks["AI search and user agents can fetch the page"]["passed"])
-        self.assertEqual(report["score"], round(100 * 25 / 75))
+        self.assertIsNone(checks["Sections open with a direct answer"]["passed"])
+        self.assertEqual(report["categories"]["Access"], {"earned": 20, "possible": 30})
+        self.assertEqual(report["categories"]["Answers"], {"earned": 0, "possible": 25})
+        self.assertEqual(report["score"], round(100 * 20 / 65))
 
     def test_expect_product_makes_missing_product_data_fail(self):
         self.assertIsNone(audit(BARE_PAGE)["checks"]["Products readable by agents"]["passed"])
@@ -165,6 +172,95 @@ class AnswerTests(unittest.TestCase):
         self.assertEqual(ar.check_metadata(page)["detail"], "Missing: html lang")
 
 
+def page_with(body, head=""):
+    return ar.parse_page(f"<html><head>{head}</head><body>{body}</body></html>")
+
+
+SHORT = "It runs true to size, with a roomy toe box."          # 10 words
+LONG = "word " * 120
+
+
+class DirectAnswerTests(unittest.TestCase):
+    def test_first_block_under_each_heading_is_measured(self):
+        page = page_with(f"<h1>T</h1><h2>Fit</h2><p>{SHORT}</p><p>{LONG}</p><h2>Care</h2><div>{LONG}</div>")
+        self.assertEqual([s["first_block"] for s in page.sections], [10, 120])
+
+    def test_passes_when_half_the_sections_open_with_a_short_answer(self):
+        page = page_with(f"<h1>T</h1><h2>Fit</h2><p>{SHORT}</p><h2>Care</h2><p>{LONG}</p>")
+        self.assertTrue(ar.check_direct_answers(page)["passed"])
+
+    def test_long_or_missing_openings_fail_and_name_a_section(self):
+        page = page_with(f"<h1>T</h1><h2>Fit</h2><p>{LONG}</p><h2>Care</h2><h2>Returns</h2><p>{SHORT}</p>")
+        result = ar.check_direct_answers(page)
+        self.assertFalse(result["passed"])
+        self.assertIn("1 of 3 sections", result["detail"])
+        self.assertIn("'Fit' opens with 120 words", result["detail"])
+
+    def test_only_question_sections_are_judged_when_there_are_any(self):
+        page = page_with(f"<h1>T</h1><h2>How does it fit?</h2><p>{SHORT}</p>"
+                         f"<h2>Story</h2><p>{LONG}</p><h2>Team</h2><p>{LONG}</p>")
+        result = ar.check_direct_answers(page)
+        self.assertTrue(result["passed"])
+        self.assertIn("1 of 1 question sections", result["detail"])
+
+    def test_text_without_block_tags_and_at_end_of_page_counts(self):
+        page = page_with(f"<h1>T</h1><h2>Fit</h2>{SHORT}")
+        self.assertEqual(page.sections[0]["first_block"], 10)
+
+    def test_no_sections_is_not_applicable(self):
+        self.assertIsNone(ar.check_direct_answers(page_with("<h1>T</h1><p>text</p>"))["passed"])
+
+
+class FormatAndEvidenceTests(unittest.TestCase):
+    def test_lists_and_tables(self):
+        self.assertFalse(ar.check_extractable_formats(page_with("<ul><li>a</li><li>b</li></ul>"))["passed"])
+        self.assertTrue(ar.check_extractable_formats(page_with("<ol><li>a</li><li>b</li><li>c</li></ol>"))["passed"])
+        self.assertTrue(ar.check_extractable_formats(page_with("<table><tr><td>a</td></tr><tr><td>b</td></tr></table>"))["passed"])
+
+    def test_evidence_needs_outside_links_and_figures(self):
+        good = page_with('<p>Sales rose 12% to 3,400 units in 2025, says '
+                         '<a href="https://stats.example.org/report">the report</a>.</p>')
+        self.assertTrue(ar.check_evidence(good, URL, False)["passed"])
+        own_links = page_with('<p>Sales rose 12% to 3,400 units in 2025. '
+                              '<a href="https://www.acme.example/x">More</a> <a href="/y">More</a></p>')
+        self.assertIn("No links to outside sources", ar.check_evidence(own_links, URL, False)["detail"])
+        no_figures = page_with('<p>Sales rose a lot. <a href="https://stats.example.org">Source</a></p>')
+        self.assertIn("0 figures", ar.check_evidence(no_figures, URL, False)["detail"])
+        self.assertIsNone(ar.check_evidence(good, URL, True)["passed"])
+
+    def test_links_outside_the_main_content_are_ignored_when_there_is_one(self):
+        page = page_with('<main><p>Up 12% to 3,400 in 2025.</p></main>'
+                         '<footer><a href="https://twitter.example.com/acme">Follow us</a></footer>')
+        result = ar.check_evidence(page, URL, False)
+        self.assertFalse(result["passed"])
+        self.assertIn("in the main content", result["detail"])
+
+
+FAQ = {"@type": "FAQPage", "mainEntity": [
+    {"@type": "Question", "name": "How does it fit?",
+     "acceptedAnswer": {"@type": "Answer", "text": "True to size."}}]}
+
+
+class MarkupTests(unittest.TestCase):
+    def test_faq_and_product_names_must_be_visible(self):
+        product = {"@type": "Product", "name": "Road  Runner"}
+        shown = page_with("<h1>Road Runner</h1><h2>How does it fit?</h2><p>True to size.</p>")
+        self.assertTrue(ar.check_markup_matches_page(shown, [FAQ, product])["passed"])
+        hidden = page_with("<h1>Road Runner</h1><p>Great shoe.</p>")
+        result = ar.check_markup_matches_page(hidden, [FAQ, product])
+        self.assertFalse(result["passed"])
+        self.assertIn("1 of 2", result["detail"])
+        self.assertIn("How does it fit?", result["detail"])
+        self.assertIsNone(ar.check_markup_matches_page(hidden, [{"@type": "Organization"}])["passed"])
+
+    def test_faq_without_answer_text_fails_the_questions_check(self):
+        broken = {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How does it fit?"}]}
+        result = ar.check_questions(page_with("<h1>T</h1>"), [broken])
+        self.assertFalse(result["passed"])
+        self.assertIn("no answer text", result["detail"])
+        self.assertTrue(ar.check_questions(page_with("<h1>T</h1>"), [FAQ])["passed"])
+
+
 class CatalogTests(unittest.TestCase):
     PAGE = ar.parse_page("<html></html>")
 
@@ -203,7 +299,7 @@ class ReportTests(unittest.TestCase):
     def test_recommendations_are_ordered_by_points(self):
         report = audit(BARE_PAGE, robots="User-agent: *\nDisallow: /\n", llms=None)
         fixes = ar.recommendations(report)
-        self.assertEqual(fixes[0]["points"], 15)
+        self.assertEqual(fixes[0]["points"], 12)
         self.assertEqual([f["points"] for f in fixes], sorted((f["points"] for f in fixes), reverse=True))
         text = ar.format_report(report)
         self.assertIn("Fix next:", text)

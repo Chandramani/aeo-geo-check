@@ -8,8 +8,8 @@ It asks four questions and scores each:
 
 | Question | Points | Checks |
 |---|---|---|
-| **Access:** can AI crawlers and agents fetch the page and quote it? | 35 | AI search and user agents allowed in `robots.txt` (15), no `noindex` or snippet restrictions (10), content present without JavaScript (5), sitemap (5) |
-| **Answers:** is the content shaped so an answer engine can lift and cite it? | 35 | One `h1` with section headings (10), questions asked and answered (10), page metadata (5), well-formed `llms.txt` (5), articles dated and attributed (5) |
+| **Access:** can AI crawlers and agents fetch the page and quote it? | 30 | AI search and user agents allowed in `robots.txt` (12), no `noindex` or snippet restrictions (8), content present without JavaScript (5), sitemap (5) |
+| **Answers:** is the content shaped so an answer engine can lift and cite it? | 40 | Sections open with a direct answer (8), one `h1` with section headings (6), questions asked and answered (6), lists or tables (4), claims backed by figures and sources (4), structured data matches the visible page (4), page metadata (3), articles dated and attributed (3), well-formed `llms.txt` (2) |
 | **Identity:** can an agent tell who is behind the page? | 10 | Organization data with name, URL and links to official profiles (10) |
 | **Catalog:** can an agent read what is for sale, at what price? | 20 | Product data with price, currency and availability (15), identifier, brand, image and description (5) |
 
@@ -27,19 +27,23 @@ python agent_readiness.py https://example.com --json
 Output for `https://example.com`:
 
 ```
-Agent readiness for https://example.com: 33/100
+Agent readiness for https://example.com: 31/100
 
-Access: 25/35
-  [PASS] AI search and user agents can fetch the page (15): No robots.txt, so nothing is blocked.
-  [PASS] Page can be indexed and quoted (10): No noindex or snippet restrictions.
+Access: 20/30
+  [PASS] AI search and user agents can fetch the page (12): No robots.txt, so nothing is blocked.
+  [PASS] Page can be indexed and quoted (8): No noindex or snippet restrictions.
   [FAIL] Content readable without JavaScript (5): Only 25 words of text in the server's HTML.
   [FAIL] Sitemap (5): No sitemap found.
-Answers: 0/30
-  [FAIL] Headings give the page a clear structure (10): 0 h1 headings (expected 1); 0 section headings (expected at least 2)
-  [FAIL] Questions are asked and answered (10): No FAQPage, QAPage or HowTo data, and 0 question headings.
-  [FAIL] Page metadata (5): Missing: meta description, canonical link, og:title
-  [FAIL] llms.txt (5): No llms.txt.
-  [ N/A] Articles are dated and attributed (5): Not an article.
+Answers: 0/25
+  [FAIL] Headings give the page a clear structure (6): 0 h1 headings (expected 1); 0 section headings (expected at least 2)
+  [FAIL] Questions are asked and answered (6): No FAQPage, QAPage or HowTo data, and 0 question headings.
+  [ N/A] Sections open with a direct answer (8): No sections to judge.
+  [FAIL] Lists or tables that can be lifted (4): No list with 3 or more items, and no table.
+  [FAIL] Claims backed by figures and sources (4): No links to outside sources; 0 figures (expected at least 3).
+  [ N/A] Structured data matches the visible page (4): No FAQ or product data to compare.
+  [FAIL] Page metadata (3): Missing: meta description, canonical link, og:title
+  [FAIL] llms.txt (2): No llms.txt.
+  [ N/A] Articles are dated and attributed (3): Not an article.
 Identity: 0/10
   [FAIL] Organization identity (10): No Organization structured data.
 Catalog: not applicable
@@ -47,9 +51,9 @@ Catalog: not applicable
   [ N/A] Product detail for matching and comparison (5): Not a product page.
 
 Fix next:
-  1. (+10) Use one h1 for the page topic and h2/h3 headings for each section.
-  2. (+10) Phrase section headings as the questions people ask and answer each directly underneath, or add FAQPage structured data.
-  3. (+10) Add Organization structured data with name, url and sameAs.
+  1. (+10) Add Organization structured data with name, url and sameAs.
+  2. (+6) Use one h1 for the page topic and h2/h3 headings for each section.
+  3. (+6) Phrase section headings as the questions people ask and answer each directly underneath, or add FAQPage structured data.
 ```
 
 ## How each check works
@@ -60,7 +64,7 @@ Each check is one rule applied to the HTML the server returns, plus `robots.txt`
 
 | Check | Passes when | Why it matters |
 |---|---|---|
-| AI search and user agents can fetch the page | `robots.txt` allows the page for every search crawler (`OAI-SearchBot`, `Claude-SearchBot`, `PerplexityBot`, `Googlebot`, `Bingbot`) and every user-triggered agent (`ChatGPT-User`, `Claude-User`, `Perplexity-User`). No `robots.txt` counts as allowed. | An engine that can't fetch a page can't cite it. `Googlebot` and `Bingbot` are included because Google's and Microsoft's AI answers draw on their search indexes. |
+| AI search and user agents can fetch the page | `robots.txt` allows the page for every search crawler (`OAI-SearchBot`, `Claude-SearchBot`, `PerplexityBot`, `Googlebot`, `Bingbot`) and every user-triggered agent (`ChatGPT-User`, `Claude-User`, `Perplexity-User`). No `robots.txt` counts as allowed. OpenAI and Perplexity say their user-triggered fetches may not follow `robots.txt`, so a block there states a preference more than it enforces one. | An engine that can't fetch a page can't cite it. `Googlebot` and `Bingbot` are included because Google's and Microsoft's AI answers draw on their search indexes. |
 | Page can be indexed and quoted | Neither the robots meta tag nor the `X-Robots-Tag` header contains `noindex`, `nosnippet`, `none` or `max-snippet:0`. | These directives tell an engine to leave the page out or not to quote it, which removes it from answers even when it can be fetched. |
 | Content readable without JavaScript | The server's HTML has at least 100 words of visible text. Text inside `script`, `style`, `noscript`, `template` and `svg` isn't counted. | Most AI crawlers don't run JavaScript. A page that builds its content in the browser reaches them empty. The threshold is low on purpose: it catches empty shells, not thin pages. |
 | Sitemap | `robots.txt` has a `Sitemap:` line, or `/sitemap.xml` contains a `urlset` or `sitemapindex`. | A sitemap is how a crawler finds pages that aren't well linked. |
@@ -70,9 +74,13 @@ Each check is one rule applied to the HTML the server returns, plus `robots.txt`
 | Check | Passes when | Why it matters |
 |---|---|---|
 | Headings give the page a clear structure | Exactly one `h1`, and at least two `h2` or `h3` headings. | Answer engines lift passages, not pages. Headings tell them where a passage starts and what it's about. |
-| Questions are asked and answered | The page has `FAQPage`, `QAPage` or `HowTo` structured data, or at least two `h2`/`h3` headings that end in "?" or start with a question word (how, what, why, when, where, which, who, can, does, do, is, are, should). | People ask assistants questions. A page that states the question and answers it underneath is the easiest kind to match and quote. |
+| Questions are asked and answered | The page has `FAQPage`, `QAPage` or `HowTo` structured data, with a name and answer text for every question, or at least two `h2`/`h3` headings that end in "?" or start with a question word (how, what, why, when, where, which, who, can, does, do, is, are, should). | People ask assistants questions. A page that states the question and answers it underneath is the easiest kind to match and quote. |
+| Sections open with a direct answer | Looks at the first block of text under each `h2`/`h3`. Passes when at least half of them are 8 to 80 words long. If the page has question headings, only those sections are judged. Not applicable to a page with no sections. | An answer engine quotes the passage right under the heading. A short answer first, with the detail after it, can be lifted whole. A 300-word run-up can't. |
+| Lists or tables that can be lifted | The page has at least 3 list items, or a table with at least 2 rows. | Steps and comparisons are quoted as lists and tables, and are much easier to lift when the page already has them in that form. |
+| Claims backed by figures and sources | The text has at least 3 figures, and at least one link to another site. If the page has a `main` or `article` element, only links inside it count. Not applicable to product pages. | The research that named GEO found that content which cites sources and gives statistics is more visible in generative answers. Links in the footer don't count as citing a source. |
+| Structured data matches the visible page | Every FAQ question name and every product name in the structured data also appears in the visible text. Not applicable when the page has neither. | Google's guidance for its AI features says structured data must match the visible text. Markup that describes content the visitor can't see is ignored or penalised. |
 | Page metadata | Title, meta description, canonical link, `og:title` and the `lang` attribute on `html` are all present. | These tell an engine what the page is, which URL is the real one and what language it's in. |
-| `llms.txt` | `/llms.txt` exists, its first line is a `# Title`, and it has at least one `[title](url)` link. | The file is a short guide to a site written for language models. An empty or malformed one gives them nothing to follow. |
+| `llms.txt` | `/llms.txt` exists, its first line is a `# Title`, and it has at least one `[title](url)` link. | The file is a short guide to a site written for language models. An empty or malformed one gives them nothing to follow. It carries the fewest points because adoption is uneven: Google says its AI features need no new machine-readable files. |
 | Articles are dated and attributed | Applies only to pages with Article structured data or an `og:type` of article. Passes when there's a publication or modification date and an author, in the structured data or in meta tags. | Engines prefer sources they can date and attribute, and a stale or anonymous article is less likely to be cited. |
 
 ### Identity
@@ -118,12 +126,20 @@ Structured data means JSON-LD. Blocks that aren't valid JSON are skipped.
 
 **The weights are opinions.** Access and answer structure carry the most points, because a page that can't be fetched or quoted can't be recommended, whatever else it does well.
 
+## Where the rules come from
+
+- **Crawler names and what each does:** the crawler documentation from [OpenAI](https://developers.openai.com/api/docs/bots), [Anthropic](https://support.claude.com/en/articles/8896518-does-anthropic-crawl-data-from-the-web-and-how-can-site-owners-block-the-crawler), [Perplexity](https://docs.perplexity.ai/guides/bots) and [Google](https://developers.google.com/search/docs/crawling-indexing/google-common-crawlers), checked in November 2026.
+- **Indexing, snippets, text content and matching structured data:** Google's guidance on [AI features and your website](https://developers.google.com/search/docs/appearance/ai-features). It says a page needs to be indexed and eligible for a snippet, with important content as text and structured data that matches what's visible.
+- **Figures and sources:** [GEO: Generative Engine Optimization](https://arxiv.org/abs/2311.09735) (Aggarwal et al., KDD 2024), which reports visibility gains of up to 40% in generative engine responses and notes that what works varies by domain.
+- **Direct answers, question headings, lists and tables:** common answer engine optimization practice. These rest on practitioner experience more than published measurement, and their thresholds are judgment calls.
+
 ## Limits
 
 - It measures readiness, not results. It doesn't ask any assistant whether the brand is cited or recommended.
 - It doesn't check whether an agent can complete a purchase: no checkout, cart or agent payment protocol is tested.
 - It reads one page at a time and doesn't crawl. Organization data that only appears on the home page won't be found on a product page.
-- The heading and question checks are heuristics about shape. They can't tell a good answer from a bad one.
+- The heading, question, direct-answer and evidence checks are heuristics about shape. They can't tell a good answer from a bad one, a relevant figure from a phone number, or a real source from any other outside link.
+- The direct-answer check measures the first block of text under a heading. On pages built from nested `div`s, that block may not be the paragraph a reader sees first.
 - It only reads JSON-LD structured data, not microdata or RDFa.
 - It identifies itself as `agent-readiness-check`. A site that serves AI crawlers different content, or blocks them at a firewall and not in `robots.txt`, will look fine here.
 - The list of AI agents in `agent_readiness.py` changes as vendors rename their crawlers. Check it against their documentation.
