@@ -52,6 +52,46 @@ Fix next:
   3. (+10) Add Organization structured data with name, url and sameAs.
 ```
 
+## How each check works
+
+Each check is one rule applied to the HTML the server returns, plus `robots.txt`, `llms.txt` and `sitemap.xml` from the site's root.
+
+### Access
+
+| Check | Passes when | Why it matters |
+|---|---|---|
+| AI search and user agents can fetch the page | `robots.txt` allows the page for every search crawler (`OAI-SearchBot`, `Claude-SearchBot`, `PerplexityBot`, `Googlebot`, `Bingbot`) and every user-triggered agent (`ChatGPT-User`, `Claude-User`, `Perplexity-User`). No `robots.txt` counts as allowed. | An engine that can't fetch a page can't cite it. `Googlebot` and `Bingbot` are included because Google's and Microsoft's AI answers draw on their search indexes. |
+| Page can be indexed and quoted | Neither the robots meta tag nor the `X-Robots-Tag` header contains `noindex`, `nosnippet`, `none` or `max-snippet:0`. | These directives tell an engine to leave the page out or not to quote it, which removes it from answers even when it can be fetched. |
+| Content readable without JavaScript | The server's HTML has at least 100 words of visible text. Text inside `script`, `style`, `noscript`, `template` and `svg` isn't counted. | Most AI crawlers don't run JavaScript. A page that builds its content in the browser reaches them empty. The threshold is low on purpose: it catches empty shells, not thin pages. |
+| Sitemap | `robots.txt` has a `Sitemap:` line, or `/sitemap.xml` contains a `urlset` or `sitemapindex`. | A sitemap is how a crawler finds pages that aren't well linked. |
+
+### Answers
+
+| Check | Passes when | Why it matters |
+|---|---|---|
+| Headings give the page a clear structure | Exactly one `h1`, and at least two `h2` or `h3` headings. | Answer engines lift passages, not pages. Headings tell them where a passage starts and what it's about. |
+| Questions are asked and answered | The page has `FAQPage`, `QAPage` or `HowTo` structured data, or at least two `h2`/`h3` headings that end in "?" or start with a question word (how, what, why, when, where, which, who, can, does, do, is, are, should). | People ask assistants questions. A page that states the question and answers it underneath is the easiest kind to match and quote. |
+| Page metadata | Title, meta description, canonical link, `og:title` and the `lang` attribute on `html` are all present. | These tell an engine what the page is, which URL is the real one and what language it's in. |
+| `llms.txt` | `/llms.txt` exists, its first line is a `# Title`, and it has at least one `[title](url)` link. | The file is a short guide to a site written for language models. An empty or malformed one gives them nothing to follow. |
+| Articles are dated and attributed | Applies only to pages with Article structured data or an `og:type` of article. Passes when there's a publication or modification date and an author, in the structured data or in meta tags. | Engines prefer sources they can date and attribute, and a stale or anonymous article is less likely to be cited. |
+
+### Identity
+
+| Check | Passes when | Why it matters |
+|---|---|---|
+| Organization identity | The page has Organization structured data (or `Corporation`, `LocalBusiness`, `OnlineStore`, `Brand`) with `name`, `url` and `sameAs`. | `sameAs` links to official profiles let an agent confirm the brand is who it says it is, and connect the page to what it already knows about the brand. |
+
+### Catalog
+
+Both checks apply only to product pages.
+
+| Check | Passes when | Why it matters |
+|---|---|---|
+| Products readable by agents | Every Product has an offer with `price`, `priceCurrency` and `availability`. A price range (`AggregateOffer`) needs `lowPrice` and `priceCurrency`. | An agent comparing or buying needs the price and whether the item is in stock, as data and not as text in the page. |
+| Product detail for matching and comparison | Every Product has an identifier (`sku`, `mpn` or a `gtin`), plus `brand`, `image` and `description`. Ratings, return policy and shipping details are reported when found but aren't required. | Identifiers let an agent recognise the same product across sellers, which is what makes a price comparison possible. |
+
+Structured data means JSON-LD. Blocks that aren't valid JSON are skipped.
+
 ## How the score works
 
 **Checks that don't apply are left out.** A blog post isn't marked down for having no price, and a product page isn't marked down for having no author. The score is the share of the applicable points that were earned, out of 100.
