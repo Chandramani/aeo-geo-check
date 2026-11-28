@@ -14,6 +14,7 @@ Usage:
     python agent_readiness.py https://example.com
     python agent_readiness.py https://example.com/a https://example.com/b --min-score 70
     python agent_readiness.py https://shop.example/item --expect product --json
+    python agent_readiness.py https://example.com --as OAI-SearchBot
 """
 from __future__ import annotations
 
@@ -45,7 +46,17 @@ AI_AGENTS = {
     "training": ["GPTBot", "ClaudeBot", "Google-Extended", "CCBot", "Applebot-Extended"],
 }
 
-USER_AGENT = "agent-readiness-check/0.3"
+USER_AGENT = "agent-readiness-check/0.4"
+
+
+def crawler_user_agent(name: str) -> str:
+    """A User-Agent header that names an AI crawler, for sites that serve crawlers
+    a different page. It carries the crawler's token, which is what sites match
+    on, but it is not the vendor's exact string, and the request doesn't come
+    from the vendor's network. A site that verifies crawlers by IP address will
+    not be fooled, so treat the result as a close guess at what the crawler sees.
+    """
+    return f"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; {name}/1.0)"
 MIN_WORDS_WITHOUT_JS = 100
 QUESTION = re.compile(r"(\?\s*$)|^(how|what|why|when|where|which|who|can|does|do|is|are|should)\b",
                       re.I)
@@ -58,9 +69,10 @@ ANSWER_WORDS = (8, 80)   # a direct answer: long enough to say something, short 
 FIGURE = re.compile(r"(?<![\w.])\d[\d,.]*%?")
 
 
-def fetch_response(url: str, timeout: float = 10.0) -> tuple[str, dict] | None:
+def fetch_response(url: str, timeout: float = 10.0,
+                   user_agent: str | None = None) -> tuple[str, dict] | None:
     """Return (body, headers) for a URL, or None if it can't be read."""
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    request = urllib.request.Request(url, headers={"User-Agent": user_agent or USER_AGENT})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             if response.status != 200:
@@ -71,8 +83,8 @@ def fetch_response(url: str, timeout: float = 10.0) -> tuple[str, dict] | None:
         return None
 
 
-def fetch(url: str, timeout: float = 10.0) -> str | None:
-    response = fetch_response(url, timeout)
+def fetch(url: str, timeout: float = 10.0, user_agent: str | None = None) -> str | None:
+    response = fetch_response(url, timeout, **({"user_agent": user_agent} if user_agent else {}))
     return response[0] if response else None
 
 
@@ -617,26 +629,34 @@ def audit_content(url: str, html: str, robots_txt: str | None, llms_txt: str | N
 class _Site:
     """Fetches robots.txt, llms.txt and sitemap.xml once per site."""
 
-    def __init__(self) -> None:
+    def __init__(self, user_agent: str | None = None) -> None:
+        self.user_agent = user_agent
         self._cache: dict[str, tuple] = {}
 
     def files(self, root: str) -> tuple:
         if root not in self._cache:
-            self._cache[root] = tuple(fetch(urljoin(root, name))
+            extra = {"user_agent": self.user_agent} if self.user_agent else {}
+            self._cache[root] = tuple(fetch(urljoin(root, name), **extra)
                                       for name in ("robots.txt", "llms.txt", "sitemap.xml"))
         return self._cache[root]
 
 
-def audit(url: str, expect: str | None = None, site: _Site | None = None) -> dict:
+def audit(url: str, expect: str | None = None, site: _Site | None = None,
+          fetch_as: str | None = None) -> dict:
+    """Fetch a page and audit it. `fetch_as` names an AI crawler to identify as."""
     parts = urlparse(url)
     if parts.scheme not in ("http", "https") or not parts.netloc:
         raise ValueError("Give a full URL, such as https://example.com")
-    response = fetch_response(url)
+    user_agent = crawler_user_agent(fetch_as) if fetch_as else None
+    response = fetch_response(url, **({"user_agent": user_agent} if user_agent else {}))
     if response is None:
         raise RuntimeError(f"Could not fetch {url}")
     html, headers = response
-    robots_txt, llms_txt, sitemap_xml = (site or _Site()).files(f"{parts.scheme}://{parts.netloc}/")
-    return audit_content(url, html, robots_txt, llms_txt, sitemap_xml, headers, expect)
+    site = site or _Site(user_agent)
+    robots_txt, llms_txt, sitemap_xml = site.files(f"{parts.scheme}://{parts.netloc}/")
+    report = audit_content(url, html, robots_txt, llms_txt, sitemap_xml, headers, expect)
+    report["fetched_as"] = fetch_as or "agent-readiness-check"
+    return report
 
 
 def recommendations(report: dict) -> list[dict]:
@@ -647,7 +667,9 @@ def recommendations(report: dict) -> list[dict]:
 
 
 def format_report(report: dict) -> str:
-    lines = [f"Agent readiness for {report['url']}: {report['score']}/100", ""]
+    as_crawler = report.get("fetched_as") not in (None, "agent-readiness-check")
+    lines = [f"Agent readiness for {report['url']}: {report['score']}/100"
+             + (f" (fetched as {report['fetched_as']})" if as_crawler else ""), ""]
     for category in dict.fromkeys(CATEGORY.values()):
         totals = report["categories"].get(category)
         lines.append(f"{category}: {totals['earned']}/{totals['possible']}" if totals
@@ -670,14 +692,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="print the reports as JSON")
     parser.add_argument("--expect", choices=["product"],
                         help="treat every URL as a product page, so missing product data fails")
+    parser.add_argument("--as", dest="fetch_as", metavar="CRAWLER",
+                        choices=[name for group in AI_AGENTS.values() for name in group],
+                        help="identify as this AI crawler, to see what a site serves it "
+                             "(for example OAI-SearchBot or PerplexityBot)")
     parser.add_argument("--min-score", type=int, default=0,
                         help="exit with status 1 if any page scores below this")
     args = parser.parse_args(argv)
 
-    site, reports, status = _Site(), [], 0
+    site = _Site(crawler_user_agent(args.fetch_as) if args.fetch_as else None)
+    reports, status = [], 0
     for url in args.urls:
         try:
-            reports.append(audit(url, args.expect, site))
+            reports.append(audit(url, args.expect, site, args.fetch_as))
         except (ValueError, RuntimeError) as error:
             print(error, file=sys.stderr)
             status = 2

@@ -22,6 +22,7 @@ python agent_readiness.py https://example.com
 python agent_readiness.py https://shop.example/item --expect product
 python agent_readiness.py https://example.com/a https://example.com/b --min-score 70
 python agent_readiness.py https://example.com --json
+python agent_readiness.py https://example.com --as OAI-SearchBot
 ```
 
 Output for `https://example.com`:
@@ -110,6 +111,18 @@ Structured data means JSON-LD. Blocks that aren't valid JSON are skipped.
 
 **"Fix next" is ordered by points.** The report ends with the three failed checks worth the most, each with what to change.
 
+## See what a crawler is served
+
+Some sites send AI crawlers a different page from the one a browser gets. Many JavaScript applications serve crawlers a pre-rendered copy, and some sites serve them less. By default the tool identifies as itself, so on such a site it audits a page no crawler receives.
+
+```
+python agent_readiness.py https://example.com/help/article --as OAI-SearchBot
+```
+
+`--as` takes any crawler name from the list in `agent_readiness.py` and sends it on every request, including the ones for `robots.txt`, `llms.txt` and the sitemap. Run the audit both ways and compare. A page that scores well as a crawler and badly by default depends on the site recognising each crawler by name, so a new or unlisted agent gets the empty version.
+
+The request carries the crawler's name, which is what sites usually match on. It isn't the vendor's exact header and doesn't come from the vendor's network, so a site that verifies crawlers by IP address will treat it as an ordinary visitor.
+
 ## Use it as a monitor
 
 `--min-score` makes the command exit with status 1 when any page scores below the threshold, so it can run on a schedule or in a release pipeline and catch a regression, such as a `robots.txt` change that blocks AI search crawlers. `--json` gives the full report for dashboards. With several URLs on one site, `robots.txt`, `llms.txt` and the sitemap are fetched once.
@@ -141,7 +154,7 @@ Structured data means JSON-LD. Blocks that aren't valid JSON are skipped.
 - The heading, question, direct-answer and evidence checks are heuristics about shape. They can't tell a good answer from a bad one, a relevant figure from a phone number, or a real source from any other outside link.
 - The direct-answer check measures the first block of text under a heading. On pages built from nested `div`s, that block may not be the paragraph a reader sees first.
 - It only reads JSON-LD structured data, not microdata or RDFa.
-- It identifies itself as `agent-readiness-check`. A site that serves AI crawlers different content, or blocks them at a firewall and not in `robots.txt`, will look fine here.
+- By default it identifies itself as `agent-readiness-check`. Use `--as` for a site that serves AI crawlers different content. A site that blocks crawlers at a firewall and not in `robots.txt`, or verifies them by IP address, can't be checked from outside.
 - The list of AI agents in `agent_readiness.py` changes as vendors rename their crawlers. Check it against their documentation.
 
 ## Tests

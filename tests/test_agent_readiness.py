@@ -335,5 +335,51 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(fetched.count("https://acme.example/robots.txt"), 2)  # once per run, not per page
 
 
+class FetchAsTests(unittest.TestCase):
+    SHELL = "<html><head></head><body><div id='app'></div></body></html>"
+
+    def run_main(self, *argv):
+        seen = []
+
+        def fake_response(url, timeout=10.0, user_agent=None):
+            seen.append(user_agent)
+            return (PRODUCT_PAGE if user_agent and "OAI-SearchBot" in user_agent else self.SHELL, {})
+
+        def fake_fetch(url, timeout=10.0, user_agent=None):
+            seen.append(user_agent)
+            return None
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(ar, "fetch_response", fake_response), \
+             mock.patch.object(ar, "fetch", fake_fetch), \
+             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = ar.main(list(argv))
+        return status, out.getvalue(), seen
+
+    def test_default_run_uses_the_tools_own_identity(self):
+        status, out, seen = self.run_main(URL)
+        self.assertEqual(status, 0)
+        self.assertEqual(set(seen), {None})
+        self.assertIn("Only 0 words", out)
+        self.assertNotIn("fetched as", out)
+
+    def test_as_crawler_sends_its_name_on_every_request_and_changes_the_result(self):
+        status, out, seen = self.run_main(URL, "--as", "OAI-SearchBot")
+        self.assertEqual(len(seen), 4)  # the page, robots.txt, llms.txt and sitemap.xml
+        self.assertTrue(all("OAI-SearchBot/1.0" in agent for agent in seen))
+        self.assertIn("(fetched as OAI-SearchBot)", out)
+        self.assertNotIn("Only 0 words", out)
+
+    def test_unknown_crawler_name_is_rejected(self):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            ar.main([URL, "--as", "NotARealBot"])
+
+    def test_report_records_who_it_was_fetched_as(self):
+        with mock.patch.object(ar, "fetch_response", lambda url, **kw: (PRODUCT_PAGE, {})), \
+             mock.patch.object(ar, "fetch", lambda url, **kw: None):
+            self.assertEqual(ar.audit(URL)["fetched_as"], "agent-readiness-check")
+            self.assertEqual(ar.audit(URL, fetch_as="PerplexityBot")["fetched_as"], "PerplexityBot")
+
+
 if __name__ == "__main__":
     unittest.main()
