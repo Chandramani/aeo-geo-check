@@ -1,6 +1,6 @@
 """Bounded site-wide audit with explicit uncertainty and captured evidence.
 
-python site_audit.py --config site_config.local.json --output audit_runs/baseline
+python -m agent_readiness_check site --config workspace/config/site.json --output workspace/audits/baseline
 """
 
 from __future__ import annotations
@@ -15,10 +15,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urljoin
 
-import agent_readiness as ar
-from audit_policies import POLICY_VERSION, apply_policy, page_type
-from audit_report import aggregate, compare, write_report
-from audit_snapshot import (
+from agent_readiness_check.audit import core as ar
+from agent_readiness_check.audit.policies import POLICY_VERSION, apply_policy, page_type
+from agent_readiness_check.audit.report import aggregate, compare, write_report
+from agent_readiness_check.audit.snapshots import (
     Fetcher,
     SnapshotFetcher,
     dump,
@@ -367,9 +367,9 @@ def run(config, output, fetcher=None, log=print):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(prog="agent-readiness site", description=__doc__.splitlines()[0])
     parser.add_argument("--config", required=True)
-    parser.add_argument("--output", default="audit_runs/latest")
+    parser.add_argument("--output", default="workspace/audits/latest")
     parser.add_argument("--baseline")
     parser.add_argument(
         "--replay", help="Replay a captured audit directory without network access"

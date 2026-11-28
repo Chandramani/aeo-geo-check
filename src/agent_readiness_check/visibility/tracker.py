@@ -1,14 +1,14 @@
 """Measure how often AI assistants mention a brand, and report on it.
 
-The readiness check (agent_readiness.py) asks whether a page could be cited.
+The readiness check (agent-readiness audit) asks whether a page could be cited.
 This asks whether the brand is: it puts the questions buyers ask to ChatGPT,
 Claude and Gemini, keeps every answer, counts where the brand and its
 competitors appear, and writes a one-page report plus a workbook of the answers.
 
-    python ai_visibility.py demo                                   # sample report, no keys needed
-    python ai_visibility.py run --config visibility_config.json --dry-run
-    python ai_visibility.py run --config visibility_config.json
-    python ai_visibility.py report --results visibility_results/<run>/results.json
+    python -m agent_readiness_check visibility demo                                   # sample report, no keys needed
+    python -m agent_readiness_check visibility run --config workspace/config/visibility.json --dry-run
+    python -m agent_readiness_check visibility run --config workspace/config/visibility.json
+    python -m agent_readiness_check visibility report --results workspace/visibility/<run>/results.json
 
 How it is put together:
 
@@ -23,7 +23,7 @@ How it is put together:
   found is replaced by a rule-written one, and the report says so.
 
 API keys are read from environment variables or a .env file, never from the
-config file. See visibility_config.example.json and .env.example.
+config file. See examples/visibility.json and examples/env.example.
 """
 from __future__ import annotations
 
@@ -39,6 +39,7 @@ import time
 import urllib.error
 import urllib.request
 from collections import Counter
+from importlib.resources import files
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -82,7 +83,7 @@ def load_config(path: str | Path) -> dict:
     try:
         config = json.loads(Path(path).read_text(encoding="utf-8"))
     except FileNotFoundError:
-        raise ConfigError(f"No config file at {path}. Copy visibility_config.example.json and edit it.") from None
+        raise ConfigError(f"No config file at {path}. Copy examples/visibility.json and edit it.") from None
     except json.JSONDecodeError as error:
         raise ConfigError(f"{path} is not valid JSON: {error}") from None
     return validate_config(config)
@@ -451,7 +452,7 @@ def _compute_legacy(results: dict) -> dict:
 
 def compute(results: dict) -> dict:
     """Legacy counts plus explicit citation evidence and prompt-cluster uncertainty."""
-    from visibility_metrics import enrich
+    from agent_readiness_check.visibility.metrics import enrich
     metrics = _compute_legacy(results)
     metrics['visibility_evidence'] = enrich(results, metrics)
     metrics['interval_method'] = 'prompt_cluster_bootstrap'
@@ -971,6 +972,9 @@ def build_html(results: dict, metrics: dict, narrative: dict, sample: bool = Fal
             prompt_rows.append(f'<tr><td><span class="num">{p["id"]}</span></td><td>{esc(p["text"])}{kind}</td>{cells}{rivals}</tr>')
 
     notes = {(n["prompt_id"], n["engine"]): n for n in narrative.get("response_notes", [])}
+    def run_suffix(row):
+        return " · run {}".format(row["run"]) if runs > 1 else ""
+
     answers = []
     for row in metrics["rows"]:
         if row["error"]:
@@ -983,7 +987,7 @@ def build_html(results: dict, metrics: dict, narrative: dict, sample: bool = Fal
         described = f' · {esc(note["how_described"])}' if note and row["mentioned"] else ""
         sources = ", ".join(sorted({source_domain(s) for s in row["sources"]} - {""}))
         answers.append(f'<details><summary><b>Q{row["prompt_id"]} · {esc(row["engine"])}</b>'
-                       f'{f" · run {row['run']}" if runs > 1 else ""} · {status}{described}</summary>'
+                       f'{run_suffix(row)} · {status}{described}</summary>'
                        f'<pre>{esc(row["text"]) or "(no answer)"}</pre>'
                        + (f'<div class="src">Sources: {esc(sources)}</div>' if sources else "") + "</details>")
 
@@ -995,18 +999,20 @@ def build_html(results: dict, metrics: dict, narrative: dict, sample: bool = Fal
         cards = []
         for j in sorted(review["judgments"], key=lambda j: (j["prompt_id"], engines.index(j["engine"]) if j["engine"] in engines else 99, j["run"])):
             steer = f'<div class="jl"><b>Steers to</b> {esc(", ".join(j["steers_to"]))}</div>' if j["steers_to"] else ""
+            brand_badge = '<span class="chip k">cites brand site</span>' if j.get("cites_brand_site") else ""
             cards.append(
                 f'<div class="judge"><div class="jh"><b>Q{j["prompt_id"]} · {esc(j["engine"])}</b>'
-                f'{f" · run {j['run']}" if runs > 1 else ""}<span class="chip {esc(j["sentiment"])}">{esc(j["sentiment"])}</span>'
+                f'{run_suffix(j)}<span class="chip {esc(j["sentiment"])}">{esc(j["sentiment"])}</span>'
                 f'<span class="chip k">knowledge: {esc(j["knowledge"])}</span>'
-                f'{"<span class=\'chip k\'>cites brand site</span>" if j.get("cites_brand_site") else ""}</div>'
+                f'{brand_badge}</div>'
                 f'<p class="jv">{esc(j["verdict"])}</p><div class="jg"><div><b>Strengths stated</b>{items(j["strengths"])}</div>'
                 f'<div><b>Concerns stated</b>{items(j["concerns"])}</div><div><b>Claims to check</b>{items(j["claims_to_check"])}</div></div>'
                 f'<div class="jl"><b>Pricing stated</b> {esc(j["pricing"]) or "none"}</div>{steer}</div>')
         questions = "".join(f'<div class="jq"><span class="num x">{p["id"]}</span>{esc(p["text"])}</div>'
                             for p in metrics["prompts"] if p["branded"])
+        review_tally = " · " + esc(review["tally"]) if review.get("tally") else ""
         judged = (f'<h2><i>05</i>When buyers ask about {esc(brand)} by name<span>{len(review["judgments"])} answers judged'
-                  f'{f" · {esc(review['tally'])}" if review.get("tally") else ""}</span></h2>'
+                  f'{review_tally}</span></h2>'
                   f'<div class="card"><p class="js">{esc(review["summary"])}</p>{questions}</div>{"".join(cards)}')
 
     instead = ""
@@ -1018,7 +1024,7 @@ def build_html(results: dict, metrics: dict, narrative: dict, sample: bool = Fal
             if not prompt or prompt["branded"]:
                 continue
             hits = sum(c["mentioned"] for c in prompt["cells"].values())
-            names = ", ".join(f'{esc(x["name"])}{f" ({x['answers']})" if item["answers"] > 1 else ""}' for x in item["products"])
+            names = ", ".join(esc(x["name"]) + (" ({})".format(x["answers"]) if item["answers"] > 1 else "") for x in item["products"])
             lines.append(f'<tr><td><span class="num">{prompt["id"]}</span></td><td>{esc(prompt["dimension"] or prompt["text"][:60])}</td>'
                          f'<td class="e"><span class="{"m" if hits else "nm"}">{hits} of {prompt["answers"]}</span></td><td>{names}</td></tr>')
         notes = "".join(f"<li>{esc(note)}</li>" for note in narrative.get("named_instead_notes", []))
@@ -1034,7 +1040,7 @@ def build_html(results: dict, metrics: dict, narrative: dict, sample: bool = Fal
         def pages(source):
             return "<br>".join(f'<span class="pg">{esc(page["path"][:70])}</span>' for page in source["pages"][:2])
         lines = "".join(
-            f'<tr><td><b>{esc(x["domain"])}</b>{f" · {esc(x['tracked'])}" if x["tracked"] else ""}</td><td class="e">{x["responses"]}</td>'
+            f'<tr><td><b>{esc(x["domain"])}</b>{" · " + esc(x["tracked"]) if x["tracked"] else ""}</td><td class="e">{x["responses"]}</td>'
             f'<td class="e">{x["when_brand_missing"]}</td><td class="e">{x["named_in"]}</td><td>{pages(x)}</td></tr>'
             for x in metrics["sources"][:8])
         notes = "".join(f"<li>{esc(note)}</li>" for note in (narrative.get("source_notes") or rule_source_notes(metrics)))
@@ -1208,13 +1214,13 @@ def write_outputs(results: dict, out_dir: str | Path, narrative: dict | None = N
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     metrics = compute(results)
-    from audit_snapshot import dump
+    from agent_readiness_check.audit.snapshots import dump
     dump(out_dir / "visibility-evidence.json", metrics["visibility_evidence"])
     narrative = narrative or results.get("analysis") or rule_narrative(metrics)
     results["analysis"] = narrative
     paths = {"results": out_dir / "results.json", "report": out_dir / "report.html", "workbook": out_dir / "answers.xlsx"}
     paths["results"].write_text(json.dumps(results, indent=1), encoding="utf-8")
-    from visibility_metrics import html_summary
+    from agent_readiness_check.visibility.metrics import html_summary
     rendered = build_html(results, metrics, narrative, sample)
     rendered = rendered.replace("</body>", html_summary(metrics["visibility_evidence"]) + "</body>")
     paths["report"].write_text(rendered, encoding="utf-8")
@@ -1256,7 +1262,7 @@ def add_branded_review(results: dict, metrics: dict, narrative: dict, client=Non
 
 def demo_results() -> dict:
     """Made-up answers for a made-up brand, to show the report without any API keys."""
-    config = validate_config(json.loads((Path(__file__).with_name("visibility_config.example.json")).read_text(encoding="utf-8")))
+    config = validate_config(json.loads(files("agent_readiness_check.resources").joinpath("demo_visibility.json").read_text(encoding="utf-8")))
     brand = config["brand"]["name"]
     leaders = [c["name"] for c in config["competitors"] if c["group"] == "leader"]
     peers = [c["name"] for c in config["competitors"] if c["group"] == "peer"]
@@ -1284,12 +1290,12 @@ def demo_results() -> dict:
 # ---------------------------------------------------------------------------- CLI
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(prog="agent-readiness visibility", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
     runner = commands.add_parser("run", help="ask the assistants and write the report")
-    runner.add_argument("--config", default="visibility_config.json")
+    runner.add_argument("--config", default="workspace/config/visibility.json")
     runner.add_argument("--env", default=".env", help="file of KEY=VALUE lines holding the API keys")
-    runner.add_argument("--out-dir", default="visibility_results")
+    runner.add_argument("--out-dir", default="workspace/visibility")
     runner.add_argument("--prompts", default="", help="ask only these prompts, by number: for example 3,20-25. "
                         "The report goes to its own folder")
     runner.add_argument("--dry-run", action="store_true", help="show what would be asked, and call nothing")
@@ -1306,7 +1312,7 @@ def main(argv: list[str] | None = None) -> int:
     rebuild.add_argument("--judge", action="store_true",
                          help="judge the saved answers to prompts naming the brand, keeping the rest of the report")
     demo = commands.add_parser("demo", help="write a sample report from made-up answers")
-    demo.add_argument("--out-dir", default="visibility_results/demo")
+    demo.add_argument("--out-dir", default="workspace/visibility/demo")
     args = parser.parse_args(argv)
 
     try:

@@ -11,11 +11,11 @@ Every check is deterministic, so the same page always gets the same result.
 Standard library only.
 
 Usage:
-    python agent_readiness.py https://example.com
-    python agent_readiness.py https://example.com/a https://example.com/b --min-score 70
-    python agent_readiness.py https://shop.example/item --expect product --json
-    python agent_readiness.py https://example.com --as OAI-SearchBot
-    python agent_readiness.py https://example.com --assistants
+    python -m agent_readiness_check audit https://example.com
+    python -m agent_readiness_check audit https://example.com/a https://example.com/b --min-score 70
+    python -m agent_readiness_check audit https://shop.example/item --expect product --json
+    python -m agent_readiness_check audit https://example.com --as OAI-SearchBot
+    python -m agent_readiness_check audit https://example.com --assistants
 """
 from __future__ import annotations
 
@@ -835,7 +835,7 @@ def format_report(report: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(prog="agent-readiness audit", description=__doc__.splitlines()[0])
     parser.add_argument("urls", nargs="+", metavar="url")
     parser.add_argument("--json", action="store_true", help="print the reports as JSON")
     parser.add_argument("--expect", choices=["product"],

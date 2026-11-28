@@ -6,7 +6,7 @@ import html
 from collections import defaultdict
 from pathlib import Path
 
-from audit_snapshot import dump, origin
+from agent_readiness_check.audit.snapshots import dump, origin
 
 
 def aggregate(pages):

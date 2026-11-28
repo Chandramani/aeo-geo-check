@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
-import agent_readiness as ar
-from audit_snapshot import robots_allow
+from agent_readiness_check.audit import core as ar
+from agent_readiness_check.audit.snapshots import robots_allow
 
 POLICY_VERSION = 1
 

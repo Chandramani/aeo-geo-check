@@ -13,8 +13,8 @@ import sys
 import time
 from pathlib import Path
 
-import agent_readiness as ar
-from audit_snapshot import dump
+from agent_readiness_check.audit import core as ar
+from agent_readiness_check.audit.snapshots import dump
 
 
 def norm(text):
@@ -117,7 +117,7 @@ def draft_tasks(report_path, limit=25):
     ]
     # Alternate origins to avoid selecting the first site's entire inventory.
     groups = {}
-    from audit_snapshot import origin
+    from agent_readiness_check.audit.snapshots import origin
 
     for page in selected:
         groups.setdefault(origin(page["url"]), []).append(page)
@@ -312,7 +312,7 @@ def score(tasks, predictions, pages):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p = argparse.ArgumentParser(prog="agent-readiness evaluate", description=__doc__.splitlines()[0])
     p.add_argument("--audit", required=True, help="Captured site audit report.json")
     p.add_argument("--tasks")
     p.add_argument("--draft", action="store_true")
@@ -323,7 +323,7 @@ def main(argv=None):
         "--engine-config", help="Explicitly run one visibility-style API engine config"
     )
     p.add_argument("--max-calls", type=int, default=25)
-    p.add_argument("--output", default="readiness_runs/latest.json")
+    p.add_argument("--output", default="workspace/evaluations/latest.json")
     args = p.parse_args(argv)
     if not args.draft and not args.tasks:
         p.error("--tasks is required unless drafting")
@@ -374,7 +374,7 @@ def main(argv=None):
         if args.engine_config:
             import os
 
-            import ai_visibility as av
+            from agent_readiness_check.visibility import tracker as av
 
             engine = json.loads(Path(args.engine_config).read_text())
             if len(requests) > args.max_calls or engine.get("web_search") is not False:

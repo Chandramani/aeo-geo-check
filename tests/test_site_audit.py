@@ -2,11 +2,23 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import agent_readiness as ar
-from audit_policies import apply_policy, page_type
-from audit_report import compare
-from audit_snapshot import FetchResult, SnapshotFetcher, dump, normalize, robots_allow
-from site_audit import evidence_state, permitted, run, sitemap_urls, validate_config
+from agent_readiness_check.audit import core as ar
+from agent_readiness_check.audit.policies import apply_policy, page_type
+from agent_readiness_check.audit.report import compare
+from agent_readiness_check.audit.site import (
+    evidence_state,
+    permitted,
+    run,
+    sitemap_urls,
+    validate_config,
+)
+from agent_readiness_check.audit.snapshots import (
+    FetchResult,
+    SnapshotFetcher,
+    dump,
+    normalize,
+    robots_allow,
+)
 
 HTML = '<html lang="en"><head><title>Guide</title></head><body><h1>Guide</h1><h2>Setup</h2><p>Use the documented configuration steps for your integration.</p></body></html>'
 
@@ -189,7 +201,7 @@ class FetchTests(unittest.TestCase):
         from email.message import Message
         from unittest.mock import Mock
 
-        from audit_snapshot import Fetcher
+        from agent_readiness_check.audit.snapshots import Fetcher
 
         headers = Message()
         headers["Content-Type"] = "text/plain; charset=utf-8"
@@ -215,7 +227,7 @@ class FetchTests(unittest.TestCase):
     def test_scope_and_redirect_guard(self):
         from unittest.mock import Mock
 
-        from audit_snapshot import Fetcher, ScopedRedirects
+        from agent_readiness_check.audit.snapshots import Fetcher, ScopedRedirects
 
         with tempfile.TemporaryDirectory() as temp:
             fetcher = Fetcher({"https://example.com"}, temp, delay=0)

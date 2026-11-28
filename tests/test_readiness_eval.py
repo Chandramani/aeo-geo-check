@@ -1,6 +1,6 @@
 import unittest
 
-from readiness_eval import prompts, score, validate_tasks
+from agent_readiness_check.evaluation.tasks import prompts, score, validate_tasks
 
 
 class TaskTests(unittest.TestCase):

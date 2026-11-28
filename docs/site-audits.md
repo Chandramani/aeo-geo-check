@@ -1,13 +1,15 @@
 # Site audits and evidence-based evaluation
 
-The original `agent_readiness.py` command remains the compatible single-page heuristic audit. Use `site_audit.py` for a bounded site crawl with explicit fetch uncertainty, page-specific policies and preserved response evidence. Neither score predicts whether an AI assistant will cite a page.
+Use `agent-readiness audit` for the single-page heuristic audit and `agent-readiness site` for a bounded site crawl with explicit fetch uncertainty, page-specific policies and preserved response evidence. Neither score predicts whether an AI assistant will cite a page.
 
 ## First site audit
 
 ```sh
-cp site_config.example.json site_config.local.json
+pip install -e .
+mkdir -p workspace/config
+cp examples/site.json workspace/config/site.json
 # Edit the two example roots, roles and limits.
-python site_audit.py --config site_config.local.json --output audit_runs/baseline
+python -m agent_readiness_check site --config workspace/config/site.json --output workspace/audits/baseline
 ```
 
 The new audit uses only Python 3.10+ standard-library dependencies. The config is for trusted operators: every permitted origin must be explicitly listed. It has no cookies, sign-in or authentication workflow. It reads public HTTP(S) content and does not submit forms or modify the audited sites.
@@ -53,12 +55,12 @@ Fixes are grouped by origin, page type and failed check. This identifies possibl
 
 ```sh
 # Re-evaluate captured bytes with no network requests.
-python site_audit.py --config site_config.local.json \
-  --replay audit_runs/baseline --output audit_runs/replayed
+python -m agent_readiness_check site --config workspace/config/site.json \
+  --replay workspace/audits/baseline --output workspace/audits/replayed
 
 # New live observation, compared with the saved baseline.
-python site_audit.py --config site_config.local.json \
-  --baseline audit_runs/baseline/report.json --output audit_runs/current \
+python -m agent_readiness_check site --config workspace/config/site.json \
+  --baseline workspace/audits/baseline/report.json --output workspace/audits/current \
   --min-coverage 0.9
 ```
 
@@ -71,8 +73,8 @@ Exit status: 0 completed and met the supplied coverage threshold; 1 insufficient
 Create a draft task set from the captured pages:
 
 ```sh
-python readiness_eval.py --audit audit_runs/baseline/report.json --draft \
-  --limit 25 --output readiness_tasks.local.json
+python -m agent_readiness_check evaluate --audit workspace/audits/baseline/report.json --draft \
+  --limit 25 --output workspace/tasks/tasks.json
 ```
 
 A sibling `.review.html` packet includes each question, requested fields, source links and captured excerpts. These are question suggestions, **not a labeled benchmark**. Review them, remove unsuitable questions, add unanswerable cases and define reference facts. Each reviewed case needs:
@@ -87,9 +89,9 @@ Example fact: `{"field":"billing_period","accepted_values":["monthly","per month
 Export prompts for any agent:
 
 ```sh
-python readiness_eval.py --audit audit_runs/baseline/report.json \
-  --tasks readiness_tasks.local.json --export-prompts \
-  --output readiness_runs/prompts.json
+python -m agent_readiness_check evaluate --audit workspace/audits/baseline/report.json \
+  --tasks workspace/tasks/tasks.json --export-prompts \
+  --output workspace/evaluations/prompts.json
 ```
 
 Prompts include the question, explicitly requested fields and captured source text. They exclude gold values, review notes and the current reference labels. This tests **direct page access**, not whether a search engine discovers the page. Raw HTML-to-text extraction can include navigation and boilerplate; that limitation is visible in the supplied sources. Source-size limits cause an explicit failure rather than silent truncation.
@@ -106,9 +108,9 @@ Provide predictions as a JSON object keyed by task ID:
 ```
 
 ```sh
-python readiness_eval.py --audit audit_runs/baseline/report.json \
-  --tasks readiness_tasks.local.json --predictions readiness_predictions.local.json \
-  --output readiness_runs/evaluation.json
+python -m agent_readiness_check evaluate --audit workspace/audits/baseline/report.json \
+  --tasks workspace/tasks/tasks.json --predictions workspace/tasks/predictions.json \
+  --output workspace/evaluations/evaluation.json
 ```
 
 Missing/malformed predictions are failures, never silently skipped. Extra or duplicate fields reduce precision. Task success requires the expected answerability, exact accepted facts, no extra facts and verifiable supporting quotes. Quote checks require the returned value to appear in an actual quote on the attributed captured page; this is a literal support proxy, not a semantic-entailment judge. The report includes field precision/recall, quote support, task success, errors and correct abstention.
@@ -117,7 +119,7 @@ Optionally run a single explicitly configured API engine using `--engine-config`
 
 ## Visibility evidence
 
-`ai_visibility.py` now adds `visibility-evidence.json`, an HTML section and a workbook sheet. The additions distinguish brand mentions from owned-domain citations, show exact citation hosts (including help subdomains) and expose completed-response coverage. Recommendation rates are unmeasured unless response rows have explicit reviewed labels:
+`src/agent_readiness_check/visibility/tracker.py` now adds `visibility-evidence.json`, an HTML section and a workbook sheet. The additions distinguish brand mentions from owned-domain citations, show exact citation hosts (including help subdomains) and expose completed-response coverage. Recommendation rates are unmeasured unless response rows have explicit reviewed labels:
 
 ```json
 {"recommendation":{"review_status":"reviewed","reviewer":"Reviewer name","value":true}}
@@ -128,9 +130,9 @@ Recommendation review coverage is always shown. A mention or a cited link is not
 Compare saved visibility results:
 
 ```sh
-python visibility_metrics.py --results visibility_results/current/results.json \
-  --baseline visibility_results/baseline/results.json \
-  --output visibility_results/comparison.json
+python -m agent_readiness_check visibility-compare --results workspace/visibility/current/results.json \
+  --baseline workspace/visibility/baseline/results.json \
+  --output workspace/visibility/comparison.json
 ```
 
 Comparison requires matching brands, prompts, engines, model IDs, search settings and repetition counts, at least five unbranded prompts, and 90% completed expected responses. It rejects changed actual model sets, including fallback changes. It reports paired prompt-level appearance changes and citation rates. Differences are observational, not proof that a site edit caused them. API responses remain distinct from consumer-app behavior.
@@ -138,7 +140,7 @@ Comparison requires matching brands, prompts, engines, model IDs, search setting
 ## Tests and scope
 
 ```sh
-pip install -r requirements-visibility.txt
+pip install -e '.[visibility]'
 python -m unittest discover -s tests -q
 ```
 

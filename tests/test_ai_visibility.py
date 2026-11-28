@@ -2,15 +2,13 @@ import contextlib
 import io
 import json
 import os
-import sys
 import tempfile
 import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import ai_visibility as av
+from agent_readiness_check.visibility import tracker as av
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -90,12 +88,12 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(av.load_env(Path(tmp) / "missing.env"), [])
 
     def test_example_files_are_valid_and_hold_no_keys(self):
-        cfg = av.load_config(ROOT / "visibility_config.example.json")
+        cfg = av.load_config(ROOT / "examples" / "visibility.json")
         self.assertEqual((len(cfg["prompts"]), len(cfg["engines"])), (10, 3))
-        env = (ROOT / ".env.example").read_text()
+        env = (ROOT / "examples" / "env.example").read_text()
         self.assertTrue(all(line.endswith("=") for line in env.splitlines() if line and not line.startswith("#")))
         ignored = (ROOT / ".gitignore").read_text().split()
-        self.assertTrue({".env", "visibility_config.json", "visibility_results/"} <= set(ignored))
+        self.assertTrue({".env", "workspace/"} <= set(ignored))
 
 
 class MentionTests(unittest.TestCase):
@@ -675,7 +673,7 @@ class CommandLineTests(unittest.TestCase):
 
     def test_dry_run_shows_the_plan_and_calls_nothing(self):
         with mock.patch.object(av, "run") as run, mock.patch.dict(os.environ, {"OPENAI_API_KEY": "x"}, clear=True):
-            status, out, _ = self.run_cli("run", "--config", ROOT / "visibility_config.example.json", "--dry-run", "--env", "none")
+            status, out, _ = self.run_cli("run", "--config", ROOT / "examples" / "visibility.json", "--dry-run", "--env", "none")
         run.assert_not_called()
         self.assertEqual(status, 0)
         self.assertIn("10 prompts x 3 engines x 1 run(s) = 30 calls, plus 2 calls to interpret the answers", out)
@@ -689,25 +687,25 @@ class CommandLineTests(unittest.TestCase):
             with self.assertRaises(av.ConfigError):
                 av.select_prompts(config(prompts=["One?", "Two?"]), bad)
         with mock.patch.dict(os.environ, {}, clear=True):
-            status, out, _ = self.run_cli("run", "--config", ROOT / "visibility_config.example.json", "--prompts", "2-3",
+            status, out, _ = self.run_cli("run", "--config", ROOT / "examples" / "visibility.json", "--prompts", "2-3",
                                           "--dry-run", "--env", "none")
         self.assertIn("2 prompts x 3 engines x 1 run(s) = 6 calls, plus 1 call to interpret", out)
         real_run = av.run
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
                 av, "run", lambda cfg, pause_seconds=0: real_run(cfg, ask=lambda prompt, engine: {"text": "Bigco.", "sources": [], "model": "m"},
                                                                  log=lambda line: None)):
-            status, out, _ = self.run_cli("run", "--config", ROOT / "visibility_config.example.json", "--prompts", "2-3",
+            status, out, _ = self.run_cli("run", "--config", ROOT / "examples" / "visibility.json", "--prompts", "2-3",
                                           "--no-analysis", "--env", "none", "--out-dir", tmp)
             self.assertEqual(status, 0)
             self.assertEqual(len(list(Path(tmp).glob("northwind-enable-*-prompts-2-3/report.html"))), 1)
 
     def test_call_budget_and_missing_config(self):
-        status, _, err = self.run_cli("run", "--config", ROOT / "visibility_config.example.json", "--max-calls", 5, "--env", "none")
+        status, _, err = self.run_cli("run", "--config", ROOT / "examples" / "visibility.json", "--max-calls", 5, "--env", "none")
         self.assertEqual(status, 2)
         self.assertIn("30 calls are planned", err)
         status, _, err = self.run_cli("run", "--config", "no-such-config.json", "--env", "none")
         self.assertEqual(status, 2)
-        self.assertIn("Copy visibility_config.example.json", err)
+        self.assertIn("Copy examples/visibility.json", err)
 
     def test_full_run_writes_outputs_and_applies_the_gate(self):
         real_run = av.run
@@ -722,7 +720,7 @@ class CommandLineTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(av, "run", side_effect=fake_run), \
                 mock.patch.dict(os.environ, {}, clear=True):
-            base = ("run", "--config", ROOT / "visibility_config.example.json", "--out-dir", tmp, "--env", "none", "--no-analysis")
+            base = ("run", "--config", ROOT / "examples" / "visibility.json", "--out-dir", tmp, "--env", "none", "--no-analysis")
             status, out, err = self.run_cli(*base)
             self.assertEqual(status, 0)
             self.assertIn("not set. Those engines will be recorded as failed", err)

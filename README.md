@@ -14,23 +14,55 @@ It asks four questions and scores each:
 | **Catalog:** can an agent read what is for sale, at what price? | 20 | Product data with price, currency and availability (15), identifier, brand, image and description (5) |
 
 
+
+## Install
+
+```sh
+pip install -e .                 # audits and task scoring: standard library only
+pip install -e '.[visibility]'   # optional API adapters and Excel reports
+agent-readiness --help
+```
+
+The command is also available as `python -m agent_readiness_check`.
+
+## Repository layout
+
+```text
+src/agent_readiness_check/
+  audit/          # page checks, site discovery, policies, snapshots and reports
+  visibility/     # provider calls, visibility reports and run comparisons
+  evaluation/     # task drafting, prompt export and field/quote scoring
+  resources/      # packaged offline demo data
+  cli.py          # unified command dispatcher
+examples/         # generic site, visibility and environment configuration
+requirements/     # optional dependency list
+tests/           # automated checks
+docs/            # workflow guides and sample report
+workspace/        # ignored local configuration, tasks and generated reports
+```
+
+Scripts formerly at the root now run through `agent-readiness audit`, `site`,
+`visibility`, `visibility-compare`, or `evaluate`. Local operational files belong
+under `workspace/`; `.env` remains at the working-directory root.
+
 ## Site-wide audits and task evaluations
 
 For bounded multi-page audits, use the new [site audit workflow](docs/site-audits.md):
 
 ```sh
-cp site_config.example.json site_config.local.json
+mkdir -p workspace/config
+cp examples/site.json workspace/config/site.json
 # Set your website and help-center roots in the local config.
-python site_audit.py --config site_config.local.json --output audit_runs/baseline
+python -m agent_readiness_check site --config workspace/config/site.json --output workspace/audits/baseline
 ```
 
 It preserves response evidence, distinguishes missing/blocked/unknown fetches,
 applies page-type policies, groups template-level recommendations, and supports
 offline snapshot replay and saved-run comparisons. Unknown checks remain unknown;
 readiness weights are heuristics, not citation predictions. The original
-single-page CLI below remains compatible.
+single-page checks are available through the `audit` command below.
 
-`readiness_eval.py` drafts reviewable tasks and evaluates field extraction and
+`src/agent_readiness_check/evaluation/tasks.py` drafts reviewable tasks and evaluates field extraction and
 supporting quotes from captured pages. It requires reviewed, snapshot-pinned
 references before scoring. The visibility tracker also exposes owned-domain
 citation rates, reviewed recommendation coverage and prompt-cluster uncertainty.
@@ -38,16 +70,16 @@ Site profiles, page snapshots and customer-specific task labels stay out of Git.
 
 ## Run it
 
-Python 3.10 or later. The readiness check has no dependencies. The visibility tracker needs two (`requirements-visibility.txt`).
+Python 3.10 or later. The readiness check has no dependencies. The visibility tracker needs two (`requirements/visibility.txt`).
 
 ```
-python agent_readiness.py https://example.com
-python agent_readiness.py https://shop.example/item --expect product
-python agent_readiness.py https://example.com/a https://example.com/b --min-score 70
-python agent_readiness.py https://example.com --json
-python agent_readiness.py https://example.com --as OAI-SearchBot
-python agent_readiness.py https://example.com --assistants
-python agent_readiness.py https://example.com --sitemap https://example.com/files/sitemapindex.xml
+python -m agent_readiness_check audit https://example.com
+python -m agent_readiness_check audit https://shop.example/item --expect product
+python -m agent_readiness_check audit https://example.com/a https://example.com/b --min-score 70
+python -m agent_readiness_check audit https://example.com --json
+python -m agent_readiness_check audit https://example.com --as OAI-SearchBot
+python -m agent_readiness_check audit https://example.com --assistants
+python -m agent_readiness_check audit https://example.com --sitemap https://example.com/files/sitemapindex.xml
 ```
 
 Output for `https://example.com`:
@@ -177,10 +209,10 @@ That output is from a help-centre article on a hosted platform that pre-renders 
 Some sites send AI crawlers a different page from the one a browser gets. Many JavaScript applications serve crawlers a pre-rendered copy, and some sites serve them less. By default the tool identifies as itself, so on such a site it audits a page no crawler receives.
 
 ```
-python agent_readiness.py https://example.com/help/article --as OAI-SearchBot
+python -m agent_readiness_check audit https://example.com/help/article --as OAI-SearchBot
 ```
 
-`--as` takes any crawler name from the list in `agent_readiness.py` and sends it on every request, including the ones for `robots.txt`, `llms.txt` and the sitemap. Run the audit both ways and compare. A page that scores well as a crawler and badly by default depends on the site recognising each crawler by name, so a new or unlisted agent gets the empty version.
+`--as` takes any crawler name from the list in `src/agent_readiness_check/audit/core.py` and sends it on every request, including the ones for `robots.txt`, `llms.txt` and the sitemap. Run the audit both ways and compare. A page that scores well as a crawler and badly by default depends on the site recognising each crawler by name, so a new or unlisted agent gets the empty version.
 
 The request carries the crawler's name, which is what sites usually match on. It isn't the vendor's exact header and doesn't come from the vendor's network, so a site that verifies crawlers by IP address will treat it as an ordinary visitor.
 
@@ -190,7 +222,7 @@ The request carries the crawler's name, which is what sites usually match on. It
 
 ## AI visibility tracker
 
-The readiness check asks whether a page *could* be cited. `ai_visibility.py` asks whether the brand *is*: it puts the questions buyers ask to ChatGPT, Claude and Gemini, keeps every answer, counts where the brand and its competitors appear, and writes a one-page report and a workbook of the answers.
+The readiness check asks whether a page *could* be cited. `src/agent_readiness_check/visibility/tracker.py` asks whether the brand *is*: it puts the questions buyers ask to ChatGPT, Claude and Gemini, keeps every answer, counts where the brand and its competitors appear, and writes a one-page report and a workbook of the answers.
 
 ![Sample report](docs/visibility-report-sample.png)
 
@@ -199,45 +231,46 @@ The readiness check asks whether a page *could* be cited. `ai_visibility.py` ask
 ### Try it without keys
 
 ```
-pip install -r requirements-visibility.txt
-python ai_visibility.py demo
+pip install -e '.[visibility]'
+python -m agent_readiness_check visibility demo
 ```
 
-That writes a sample report to `visibility_results/demo/`.
+That writes a sample report to `workspace/visibility/demo/`.
 
 ### Run it for your brand
 
 1. **Copy the config** and edit it: your brand, competitors, prompts and which assistants to ask.
 
    ```
-   cp visibility_config.example.json visibility_config.json
+   mkdir -p workspace/config
+   cp examples/visibility.json workspace/config/visibility.json
    ```
 
-2. **Add your keys.** Copy `.env.example` to `.env` and fill in the keys for the assistants you use. Both `.env` and `visibility_config.json` are ignored by git. Keys are never read from the config file, and a config that contains one is refused.
+2. **Add your keys.** Copy `examples/env.example` to `.env` and fill in the keys for the assistants you use. Both `.env` and `workspace/config/visibility.json` are ignored by git. Keys are never read from the config file, and a config that contains one is refused.
 
    ```
-   cp .env.example .env
+   cp examples/env.example .env
    ```
 
 3. **Check the plan.** This shows how many calls would be made and which keys were found, and calls nothing.
 
    ```
-   python ai_visibility.py run --dry-run
+   python -m agent_readiness_check visibility run --dry-run
    ```
 
 4. **Run it.**
 
    ```
-   python ai_visibility.py run
+   python -m agent_readiness_check visibility run
    ```
 
-Each run writes three files to `visibility_results/<brand>-<date>/`:
+Each run writes three files to `workspace/visibility/<brand>-<date>/`:
 
 | File | Contents |
 |---|---|
 | `report.html` | The snapshot, opening with a summary of five to seven findings, followed by every answer. Print it to PDF from a browser. |
 | `answers.xlsx` | The full text of every answer, with a yes/no column for the brand and for each competitor, plus sheets for prompts, competitors, cited sources and methodology |
-| `results.json` | The raw data. `python ai_visibility.py report --results <file>` rebuilds the report from it without asking again; add `--judge` to judge the saved branded answers. |
+| `results.json` | The raw data. `python -m agent_readiness_check visibility report --results <file>` rebuilds the report from it without asking again; add `--judge` to judge the saved branded answers. |
 
 ### The config
 
@@ -288,7 +321,7 @@ Change the models in the config. For Claude, server-side refusal fallbacks are o
 ### Track it over time
 
 ```
-python ai_visibility.py run --min-appearance-rate 0.3
+python -m agent_readiness_check visibility run --min-appearance-rate 0.3
 ```
 
 The command exits with status 1 when the appearance rate is below the minimum, so a scheduled run can raise an alarm. Keep the dated result folders to compare runs.
@@ -333,7 +366,7 @@ The command exits with status 1 when the appearance rate is below the minimum, s
 - The direct-answer check measures the first block of text under a heading. On pages built from nested `div`s, that block may not be the paragraph a reader sees first.
 - It only reads JSON-LD structured data, not microdata or RDFa.
 - By default it identifies itself as `agent-readiness-check`. Use `--as` for a site that serves AI crawlers different content. A site that blocks crawlers at a firewall and not in `robots.txt`, or verifies them by IP address, can't be checked from outside.
-- The list of AI agents in `agent_readiness.py` changes as vendors rename their crawlers. Check it against their documentation.
+- The list of AI agents in `src/agent_readiness_check/audit/core.py` changes as vendors rename their crawlers. Check it against their documentation.
 
 ## Tests
 

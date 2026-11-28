@@ -1,12 +1,9 @@
 import contextlib
 import io
-import os
-import sys
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import agent_readiness as ar
+from agent_readiness_check.audit import core as ar
 
 BODY = "<p>" + "Road shoes built for daily training on pavement. " * 20 + "</p>"
 

@@ -10,7 +10,7 @@ from collections import defaultdict
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from audit_snapshot import dump
+from agent_readiness_check.audit.snapshots import dump
 
 
 def domain(source):
@@ -124,7 +124,7 @@ def signature(results):
 
 
 def compare_runs(before, after):
-    import ai_visibility as av
+    from agent_readiness_check.visibility import tracker as av
 
     if signature(before) != signature(after):
         raise ValueError(
@@ -182,12 +182,12 @@ def compare_runs(before, after):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(prog="agent-readiness visibility-compare", description=__doc__.splitlines()[0])
     parser.add_argument("--results", required=True)
     parser.add_argument("--baseline")
-    parser.add_argument("--output", default="visibility_results/evidence.json")
+    parser.add_argument("--output", default="workspace/visibility/evidence.json")
     args = parser.parse_args(argv)
-    import ai_visibility as av
+    from agent_readiness_check.visibility import tracker as av
 
     result = json.loads(Path(args.results).read_text())
     evidence = (

@@ -13,3 +13,8 @@ readiness_tasks.local.json.review.html
 readiness_predictions.local.json
 readiness_runs/
 audit_runs/
+# Installed package metadata and operational workspace.
+workspace/
+*.egg-info/
+build/
+dist/
