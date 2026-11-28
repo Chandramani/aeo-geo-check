@@ -218,6 +218,16 @@ class DimensionTests(unittest.TestCase):
             config(prompts=["Best tools?", {"text": "  "}])
 
 
+class OrderTests(unittest.TestCase):
+    def test_prompts_naming_the_brand_are_numbered_last(self):
+        cfg = config(prompts=["What is Acme Hub?", "Best tools?", {"text": "AcmeHub pricing?"}, "Alternatives to Bigco?"])
+        self.assertEqual([(p["id"], p["text"]) for p in cfg["prompts"]],
+                         [(1, "Best tools?"), (2, "Alternatives to Bigco?"), (3, "What is Acme Hub?"), (4, "AcmeHub pricing?")])
+        twice = config(prompts=cfg["prompts"], runs_per_prompt=2)
+        metrics = av.compute(results_from({}, twice))
+        self.assertEqual(av.base_in_words(metrics), "8 answers (2 questions, each put to 2 AI assistants, 2 times each)")
+
+
 class MergeAndSummaryTests(unittest.TestCase):
     def setUp(self):
         self.cfg = config(prompts=[{"text": "Best tools for sales teams?", "dimension": "Category"},
@@ -251,11 +261,11 @@ class MergeAndSummaryTests(unittest.TestCase):
         merged = av.merge_results(self.base, self.extra)
         metrics = av.compute(merged)
         points = av.rule_summary(metrics)
-        self.assertIn("Acme Hub was named in 1 of 4 answers (25.0%) to 2 questions that do not name it", points[0])
+        self.assertIn("Acme Hub was named in 1 of the 4 answers (2 questions, each put to 2 AI assistants), or 25.0%", points[0])
         self.assertIn("It appears on Category (1 of 2).", points)
         self.assertIn("It is absent from every answer on 1 of 2 kinds of question: Role-play.", points)
         narrative = av.rule_narrative(metrics)
-        self.assertIn('<div class="summary"><b>Summary</b><ol><li>Acme Hub was named in 1 of 4', av.build_html(merged, metrics, narrative))
+        self.assertIn('<div class="summary"><b>Summary</b><ol><li>Acme Hub was named in 1 of the 4', av.build_html(merged, metrics, narrative))
         with tempfile.TemporaryDirectory() as tmp:
             rows = list(load_workbook(av.write_outputs(merged, tmp, narrative)["paths"]["workbook"])["Summary"].values)
             self.assertEqual(rows[5][0], "Summary 1")
@@ -386,7 +396,7 @@ class NarrativeTests(unittest.TestCase):
 
     def test_rule_written_text_uses_the_computed_numbers(self):
         self.assertEqual(av.rule_headline(self.m), "Acme Hub is missing from 50% of AI responses.")
-        self.assertIn("appeared in 2 of 4", av.rule_alert(self.m))
+        self.assertIn("appeared in 2 of the 4 answers (2 questions, each put to 2 AI assistants)", av.rule_alert(self.m))
         insights = av.rule_insights(self.m)
         self.assertIn("absent from every engine on 0 of 2 prompts", insights["positioning_gap"])
         self.assertIn("Bigco appears in 4 of 4 responses (2 of 2 excluding Q2, which names it)", insights["competitor_proof"])
@@ -611,7 +621,7 @@ class CommandLineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             status, out, _ = self.run_cli("demo", "--out-dir", tmp)
             self.assertEqual(status, 0)
-            self.assertIn("named in 7 of 24 counted responses (29.2%), first in 2.", out)
+            self.assertIn("named in 7 of 24 answers (8 questions, each put to 3 AI assistants) (29.2%), first in 2.", out)
             for name in ("report.html", "answers.xlsx", "results.json"):
                 self.assertTrue((Path(tmp) / name).is_file(), name)
             (Path(tmp) / "report.html").unlink()

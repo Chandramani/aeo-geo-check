@@ -104,6 +104,9 @@ def validate_config(config: dict) -> dict:
     prompts = config.get("prompts") or []
     if not prompts:
         raise ConfigError("At least one prompt is required.")
+    # Prompts that name the brand are numbered last: they are asked and judged, but not counted.
+    names_brand = [first_mention(p if isinstance(p, str) else str(p.get("text", "")), config["brand"]) is not None for p in prompts]
+    prompts = [p for p, named in zip(prompts, names_brand) if not named] + [p for p, named in zip(prompts, names_brand) if named]
     # A prompt is a string, or {"text": ..., "dimension": ...} to say what kind of question it is.
     config["prompts"] = [{"id": n, "text": p if isinstance(p, str) else p["text"],
                           "dimension": "" if isinstance(p, str) else str(p.get("dimension", "")).strip()}
@@ -439,6 +442,13 @@ def _ids(ids: list[int]) -> str:
     return ", ".join(f"Q{n}" for n in ids) or "none"
 
 
+def base_in_words(metrics: dict) -> str:
+    """What the count of answers is made of, for a reader who has not seen the method."""
+    runs = f", {metrics['runs_per_prompt']} times each" if metrics["runs_per_prompt"] > 1 else ""
+    return (f"{metrics['counted']} answers ({metrics['prompts_counted']} questions, each put to "
+            f"{len(metrics['engines'])} AI assistants{runs})")
+
+
 def rule_headline(metrics: dict) -> str:
     brand, missed_rate = metrics["brand"], 1 - metrics["appearance_rate"]
     if not metrics["counted"]:
@@ -451,7 +461,7 @@ def rule_headline(metrics: dict) -> str:
 
 
 def rule_alert(metrics: dict) -> str:
-    text = (f"{metrics['brand']} appeared in {metrics['appeared']} of {metrics['counted']} unbranded AI responses")
+    text = f"{metrics['brand']} appeared in {metrics['appeared']} of the {base_in_words(metrics)}"
     leaders = [c for c in metrics["competitors"] if c["responses"] > metrics["appeared"]][:2]
     if leaders:
         text += ", while " + " and ".join(f"{c['name']} appeared in {c['responses']}" for c in leaders)
@@ -489,8 +499,8 @@ def rule_insights(metrics: dict) -> dict:
 def rule_summary(metrics: dict) -> list[str]:
     """The executive summary written from the counts alone."""
     brand, low_high = metrics["brand"], metrics["interval"]
-    points = [f"{brand} was named in {metrics['appeared']} of {metrics['counted']} answers ({_percent(metrics['appearance_rate'])}) "
-              f"to {metrics['prompts_counted']} questions that do not name it, and named first in {metrics['listed_first']}. "
+    points = [f"{brand} was named in {metrics['appeared']} of the {base_in_words(metrics)}, or {_percent(metrics['appearance_rate'])}, "
+              f"and named first in {metrics['listed_first']}. The questions do not name {brand}. "
               f"With this sample the true rate plausibly lies between {_percent(low_high[0], 0)} and {_percent(low_high[1], 0)}."]
     ranked = sorted(metrics["by_dimension"], key=lambda d: -d["rate"])
     present = [d for d in ranked if d["appeared"]]
@@ -512,6 +522,7 @@ def rule_summary(metrics: dict) -> list[str]:
 def facts(metrics: dict) -> str:
     """The computed numbers as text: what the model is given, and what its figures are checked against."""
     lines = [f"Brand: {metrics['brand']}",
+             f"The count of answers, in words: {base_in_words(metrics)}",
              f"Counted responses: {metrics['counted']} ({metrics['prompts_counted']} unbranded prompts x "
              f"{len(metrics['engines'])} engines x {metrics['runs_per_prompt']} run(s))",
              f"Responses naming the brand: {metrics['appeared']} ({_percent(metrics['appearance_rate'])}, "
@@ -563,6 +574,9 @@ Write for a marketing leader at {brand}. Be specific and plain. Do not flatter a
 Rules:
 - Every count, percentage and price you state must come from the computed counts or from an answer, unchanged. Do not calculate new figures.
 - Refer to prompts as Q1, Q2 and so on.
+- A bare "5 of 66" means little to a reader. The headline, the alert and the first summary point must each say what the
+  total is made of, using the wording given under "The count of answers, in words", for example
+  "named in 5 of 66 answers (22 questions, each put to 3 AI assistants)".
 - Describe what the answers show. Do not speculate about why an assistant chose its answer.
 - If the answers support no clear point for a section, say what was observed in one sentence.
 
@@ -571,7 +585,7 @@ Sections:
   overall appearance rate, where the brand does appear, the kinds of question it is absent from, which products the
   assistants name instead (including products that are not tracked competitors, when the answers show them), how the
   engines differ, and which sources the assistants cite. Findings only: no recommendations.
-- headline: one sentence, the single most important finding, under 90 characters.
+- headline: one sentence, the single most important finding, under 130 characters.
 - alert: one sentence with the key count for the brand against the leading competitors.
 - positioning_gap: 2 to 3 sentences on which kinds of question the brand is absent from and where it is strongest. Use the dimension counts when they are given.
 - competitor_proof: 2 to 3 sentences on which competitors appear most, including the figures that exclude prompts naming them.
@@ -1259,7 +1273,7 @@ def main(argv: list[str] | None = None) -> int:
 
     metrics, paths = written["metrics"], written["paths"]
     print(f"\n{written['narrative']['headline']}")
-    print(f"{metrics['brand']}: named in {metrics['appeared']} of {metrics['counted']} counted responses "
+    print(f"{metrics['brand']}: named in {metrics['appeared']} of {base_in_words(metrics)} "
           f"({_percent(metrics['appearance_rate'])}), first in {metrics['listed_first']}.")
     print(f"Report:   {paths['report']}")
     print(f"Answers:  {paths['workbook'] or 'not written (pip install openpyxl); see results.json'}")
