@@ -883,7 +883,7 @@ h2 i{font-style:normal;color:var(--bad);font-size:11px}h2 span{margin-left:auto;
 .tile .d{font-size:11px;color:var(--muted);margin-top:3px}.bad{color:var(--bad)}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:14px}.card{border:1px solid var(--line);border-radius:10px;padding:14px}
 .card h3{margin:0;font-size:11px;letter-spacing:.05em;text-transform:uppercase}.card p{margin:2px 0 10px;font-size:11px;color:var(--muted)}
-.bar{display:grid;grid-template-columns:120px 1fr 46px;gap:10px;align-items:center;margin:7px 0;font-size:12px}
+.bar{display:grid;grid-template-columns:150px 1fr 104px;gap:10px;align-items:center;margin:7px 0;font-size:12px}
 .track{height:8px;border-radius:5px;background:#e8ebf1;overflow:hidden}.fill{height:100%;border-radius:5px}
 .bar .v{text-align:right;font-variant-numeric:tabular-nums}
 table{width:100%;border-collapse:collapse;font-size:12px}th{background:var(--ink);color:#fff;font-size:10px;letter-spacing:.05em;text-transform:uppercase;padding:7px 8px;text-align:left}
@@ -938,15 +938,13 @@ def build_html(results: dict, metrics: dict, narrative: dict, sample: bool = Fal
     esc = html.escape
     brand, report = metrics["brand"], results["config"].get("report", {})
     engines, runs, counted = metrics["engines"], metrics["runs_per_prompt"], metrics["counted"] or 1
-    leaders = [c for c in metrics["competitors"] if c["group"] == "leader"]
-    peers = [c for c in metrics["competitors"] if c["group"] == "peer"]
-    brand_row = metrics["brand_row"]
     colours = ["var(--a)", "var(--b)", "var(--c)", "#7a5bb5", "#4c8c3f"]
-
-    left = sorted(leaders + [brand_row], key=lambda c: -c["responses"])
-    leader_bars = _bars([(c["name"], c["responses"] / counted, str(c["responses"])) for c in left], colours, brand)
-    right = [brand_row] + peers
-    peer_bars = _bars([(c["name"], c["rate"], _percent(c["rate"])) for c in right], colours, brand) if peers else ""
+    share_rows = [(brand, metrics["appearance_rate"], f"{metrics['appeared']} of {metrics['counted']} · {_percent(metrics['appearance_rate'], 0)}")]
+    for c in metrics["competitors"]:
+        base = c["counted_excluding_those"]
+        share = c["responses_excluding_those"] / base if base else 0.0
+        share_rows.append((c["name"], share, f"{c['responses_excluding_those']} of {base} · {_percent(share, 0)}"))
+    share_bars = _bars(sorted(share_rows, key=lambda row: -row[1]), colours, brand)
 
     top = metrics["top_competitors"]
     prompt_rows = []
@@ -1058,9 +1056,8 @@ def build_html(results: dict, metrics: dict, narrative: dict, sample: bool = Fal
 <div class="tile"><div class="n bad">{metrics["missed"]}</div><div class="l">Missed responses</div>
 <div class="d">{_percent(metrics["missed"] / counted)} of all counted responses</div></div></div>
 
-<h2><i>02</i>Competitor landscape<span>Brand mentions across unbranded prompts</span></h2>
-<div class="{'two' if peers else ''}"><div class="card"><h3>Competitor mentions</h3><p>Responses naming each brand (out of {metrics["counted"]})</p>{leader_bars}</div>
-{f'<div class="card"><h3>Closely related competitor visibility</h3><p>Share of the {metrics["counted"]} responses naming each brand</p>{peer_bars}</div>' if peers else ''}</div>
+<h2><i>02</i>Competitor landscape<span>Who the assistants name, and which sources they cite</span></h2>
+<div class="card"><h3>Share of answers naming each brand</h3><p>Each brand is measured only on the questions that do not name it, so a question such as "alternatives to X" does not count towards X.</p>{share_bars}</div>
 
 {instead}
 {cited}

@@ -607,7 +607,7 @@ class OutputTests(unittest.TestCase):
     def test_report_has_every_section_and_every_answer(self):
         page = av.build_html(self.results, self.m, self.narrative)
         for expected in ["Acme Hub is missing from 50% of AI responses.", "AI visibility snapshot", "50.0%",
-                         "Competitor landscape", "Closely related competitor visibility", "Customer prompts tested",
+                         "Competitor landscape", "Share of answers naming each brand", "Customer prompts tested",
                          "Names Acme Hub in prompt, excluded", "Positioning gap", "Methodology", "Every answer",
                          "Instead of Bigco, consider Rival One or AcmeHub."]:
             self.assertIn(expected, page)
