@@ -1,238 +1,50 @@
 # agent-readiness-check
 
-Checks whether a web page can be found, quoted and acted on by AI agents, and measures how often AI assistants actually mention a brand.
+Measures whether AI assistants can find, quote and act on a website, and how often they actually name the brand behind it.
 
-People now ask an assistant instead of searching, and assistants read, compare and buy on their behalf. A page built only for human visitors and classic search is often invisible or unusable to them. This tool audits a page for generative and answer engine optimization (GEO and AEO) and for agent commerce, and says what to fix first.
+![Sample AI visibility report](docs/visibility-report-sample.png)
 
-It asks four questions and scores each:
+*A sample visibility report. The answers are made up for a made-up brand; `agent-readiness visibility demo` writes it without any API keys.*
 
-| Question | Points | Checks |
+People now ask an assistant instead of searching, and assistants read, compare and buy on their behalf. A site built only for human visitors and classic search is often invisible or unusable to them. This repository has four tools for that, from "could an assistant use this page?" to "does it recommend us?":
+
+| Tool | Question it answers | Command |
 |---|---|---|
-| **Access:** can AI crawlers and agents fetch the page and quote it? | 30 | AI search and user agents allowed in `robots.txt` (10), no `noindex` or snippet restrictions (8), content present without JavaScript (4), links a crawler can follow (4), a sitemap a crawler can find (4) |
-| **Answers:** is the content shaped so an answer engine can lift and cite it? | 40 | Sections open with a direct answer (8), one `h1` with section headings (6), questions asked and answered (6), lists or tables (4), claims backed by figures and sources (4), structured data matches the visible page (4), page metadata (3), articles dated and attributed (3), well-formed `llms.txt` (2) |
-| **Identity:** can an agent tell who is behind the page? | 10 | Organization data with name, URL and links to official profiles (10) |
-| **Catalog:** can an agent read what is for sale, at what price? | 20 | Product data with price, currency and availability (15), identifier, brand, image and description (5) |
-
-
+| [AI visibility tracker](#ai-visibility-tracker) | Do ChatGPT, Claude and Gemini name the brand when buyers ask, who do they name instead, and which sites do they cite? | `visibility` |
+| [Readiness audit](#readiness-audit) | Can AI crawlers fetch a page, can answer engines quote it, and can agents read who is behind it and what it sells? Scored out of 100 with what to fix first. | `audit` |
+| [Site audit](#site-audits-and-task-evaluations) | The same questions across a bounded crawl of a site, with the evidence for every page kept | `site` |
+| [Task evaluation](#site-audits-and-task-evaluations) | Can a model pull the right facts, with supporting quotes, from the captured pages? | `evaluate` |
 
 ## Install
 
+Python 3.10 or later.
+
 ```sh
 pip install -e .                 # audits and task scoring: standard library only
-pip install -e '.[visibility]'   # optional API adapters and Excel reports
+pip install -e '.[visibility]'   # the visibility tracker: API adapters and Excel reports
 agent-readiness --help
 ```
 
 The command is also available as `python -m agent_readiness_check`.
 
-## Repository layout
-
-```text
-src/agent_readiness_check/
-  audit/          # page checks, site discovery, policies, snapshots and reports
-  visibility/     # provider calls, visibility reports and run comparisons
-  evaluation/     # task drafting, prompt export and field/quote scoring
-  resources/      # packaged offline demo data
-  cli.py          # unified command dispatcher
-examples/         # generic site, visibility and environment configuration
-requirements/     # optional dependency list
-tests/           # automated checks
-docs/            # workflow guides and sample report
-workspace/        # ignored local configuration, tasks and generated reports
-```
-
-Scripts formerly at the root now run through `agent-readiness audit`, `site`,
-`visibility`, `visibility-compare`, or `evaluate`. Local operational files belong
-under `workspace/`; `.env` remains at the working-directory root.
-
-## Site-wide audits and task evaluations
-
-For bounded multi-page audits, use the new [site audit workflow](docs/site-audits.md):
+## Quick start
 
 ```sh
-mkdir -p workspace/config
-cp examples/site.json workspace/config/site.json
-# Set your website and help-center roots in the local config.
-python -m agent_readiness_check site --config workspace/config/site.json --output workspace/audits/baseline
+agent-readiness visibility demo                    # sample report, no keys needed
+agent-readiness audit https://example.com          # score one page
+agent-readiness audit https://example.com --assistants   # and say which assistants can use it
+agent-readiness visibility run --dry-run           # plan a real visibility run; calls nothing
 ```
-
-It preserves response evidence, distinguishes missing/blocked/unknown fetches,
-applies page-type policies, groups template-level recommendations, and supports
-offline snapshot replay and saved-run comparisons. Unknown checks remain unknown;
-readiness weights are heuristics, not citation predictions. The original
-single-page checks are available through the `audit` command below.
-
-`src/agent_readiness_check/evaluation/tasks.py` drafts reviewable tasks and evaluates field extraction and
-supporting quotes from captured pages. It requires reviewed, snapshot-pinned
-references before scoring. The visibility tracker also exposes owned-domain
-citation rates, reviewed recommendation coverage and prompt-cluster uncertainty.
-Site profiles, page snapshots and customer-specific task labels stay out of Git.
-
-## Run it
-
-Python 3.10 or later. The readiness check has no dependencies. The visibility tracker needs two (`requirements/visibility.txt`).
-
-```
-python -m agent_readiness_check audit https://example.com
-python -m agent_readiness_check audit https://shop.example/item --expect product
-python -m agent_readiness_check audit https://example.com/a https://example.com/b --min-score 70
-python -m agent_readiness_check audit https://example.com --json
-python -m agent_readiness_check audit https://example.com --as OAI-SearchBot
-python -m agent_readiness_check audit https://example.com --assistants
-python -m agent_readiness_check audit https://example.com --sitemap https://example.com/files/sitemapindex.xml
-```
-
-Output for `https://example.com`:
-
-```
-Agent readiness for https://example.com: 28/100
-
-Access: 18/30
-  [PASS] AI search and user agents can fetch the page (10): No robots.txt, so nothing is blocked.
-  [PASS] Page can be indexed and quoted (8): No noindex or snippet restrictions.
-  [FAIL] Content readable without JavaScript (4): Only 25 words of text in the server's HTML.
-  [FAIL] Links a crawler can follow (4): 0 links to other pages on the site in the server's HTML (expected at least 3).
-  [FAIL] A crawler can find the sitemap (4): No sitemap found.
-Answers: 0/25
-  [FAIL] Headings give the page a clear structure (6): 0 h1 headings (expected 1); 0 section headings (expected at least 2)
-  [FAIL] Questions are asked and answered (6): No FAQPage, QAPage or HowTo data, and 0 question headings.
-  [ N/A] Sections open with a direct answer (8): No sections to judge.
-  [FAIL] Lists or tables that can be lifted (4): No list with 3 or more items, and no table.
-  [FAIL] Claims backed by figures and sources (4): No links to outside sources; 0 figures (expected at least 3).
-  [ N/A] Structured data matches the visible page (4): No FAQ or product data to compare.
-  [FAIL] Page metadata (3): No meta description; no canonical link; no og:title.
-  [FAIL] llms.txt (2): No llms.txt.
-  [ N/A] Articles are dated and attributed (3): Not an article.
-Identity: 0/10
-  [FAIL] Organization identity (10): No Organization structured data.
-Catalog: not applicable
-  [ N/A] Products readable by agents (15): Not a product page.
-  [ N/A] Product detail for matching and comparison (5): Not a product page.
-
-Fix next:
-  1. (+10) Add Organization structured data with name, url and sameAs.
-  2. (+6) Use one h1 for the page topic and h2/h3 headings for each section.
-  3. (+6) Phrase section headings as the questions people ask and answer each directly underneath, or add FAQPage structured data.
-```
-
-## How each check works
-
-Each check is one rule applied to the HTML the server returns, plus `robots.txt`, `llms.txt` and `sitemap.xml` from the site's root.
-
-### Access
-
-| Check | Passes when | Why it matters |
-|---|---|---|
-| AI search and user agents can fetch the page | `robots.txt` allows the page for every search crawler (`OAI-SearchBot`, `Claude-SearchBot`, `PerplexityBot`, `Googlebot`, `Bingbot`) and every user-triggered agent (`ChatGPT-User`, `Claude-User`, `Perplexity-User`). No `robots.txt` counts as allowed. OpenAI and Perplexity say their user-triggered fetches may not follow `robots.txt`, so a block there states a preference more than it enforces one. | An engine that can't fetch a page can't cite it. `Googlebot` and `Bingbot` are included because Google's and Microsoft's AI answers draw on their search indexes. |
-| Page can be indexed and quoted | Neither the robots meta tag nor the `X-Robots-Tag` header contains `noindex`, `nosnippet`, `none` or `max-snippet:0`. | These directives tell an engine to leave the page out or not to quote it, which removes it from answers even when it can be fetched. |
-| Content readable without JavaScript | The server's HTML has at least 100 words of visible text. Text inside `script`, `style`, `noscript`, `template` and `svg` isn't counted. | Most AI crawlers don't run JavaScript. A page that builds its content in the browser reaches them empty. The threshold is low on purpose: it catches empty shells, not thin pages. |
-| Links a crawler can follow | The server's HTML has at least 3 links to other pages on the same site. Links to the page itself, to other sites, and `#`, `mailto:` and `tel:` links don't count. | Google and Bing accept submitted pages. OpenAI's, Anthropic's and Perplexity's crawlers have no such console, so they find pages by following links. A page with none is a dead end. |
-| A crawler can find the sitemap | `robots.txt` has a `Sitemap:` line, or `/sitemap.xml` contains a `urlset` or `sitemapindex`. A sitemap kept at another address and passed with `--sitemap` fails unless `robots.txt` declares it. | A sitemap only helps a crawler that knows where it is. One submitted to Google and Bing by hand, and declared nowhere, doesn't exist for every other crawler. |
-
-### Answers
-
-| Check | Passes when | Why it matters |
-|---|---|---|
-| Headings give the page a clear structure | Exactly one `h1`, and at least two `h2` or `h3` headings. | Answer engines lift passages, not pages. Headings tell them where a passage starts and what it's about. |
-| Questions are asked and answered | The page has `FAQPage`, `QAPage` or `HowTo` structured data, with a name and answer text for every question, or at least two `h2`/`h3` headings that end in "?" or start with a question word (how, what, why, when, where, which, who, can, does, do, is, are, should). | People ask assistants questions. A page that states the question and answers it underneath is the easiest kind to match and quote. |
-| Sections open with a direct answer | Looks at the first block of text under each `h2`/`h3`. Passes when at least half of them are 8 to 80 words long. If the page has question headings, only those sections are judged. Not applicable to a page with no sections. | An answer engine quotes the passage right under the heading. A short answer first, with the detail after it, can be lifted whole. A 300-word run-up can't. |
-| Lists or tables that can be lifted | The page has at least 3 list items, or a table with at least 2 rows. | Steps and comparisons are quoted as lists and tables, and are much easier to lift when the page already has them in that form. |
-| Claims backed by figures and sources | The text has at least 3 figures, and at least one link to another site. If the page has a `main` or `article` element, only links inside it count. Not applicable to product pages. | The research that named GEO tested ways of rewriting content and reported that adding citations and statistics were among the changes that raised visibility in generative answers. Links in the footer don't count as citing a source. |
-| Structured data matches the visible page | Every FAQ question name and every product name in the structured data also appears in the visible text. Not applicable when the page has neither. | Google's guidance for its AI features says structured data must match the visible text. Markup that describes content the visitor can't see doesn't meet that bar. |
-| Page metadata | Title, meta description, canonical link, `og:title` and the `lang` attribute on `html` are all present, and the description doesn't just repeat the title. A differing `og:title` is noted. | These tell an engine what the page is, which URL is the real one and what language it's in. |
-| `llms.txt` | `/llms.txt` exists, its first line is a `# Title`, and it has at least one `[title](url)` link. | The file is a short guide to a site written for language models. An empty or malformed one gives them nothing to follow. It carries the fewest points because adoption is uneven: Google says its AI features need no new machine-readable files. |
-| Articles are dated and attributed | Applies only to pages with Article structured data or an `og:type` of article. Passes when there's a publication or modification date and an author, in the structured data or in meta tags. | Engines prefer sources they can date and attribute, and a stale or anonymous article is less likely to be cited. |
-
-### Identity
-
-| Check | Passes when | Why it matters |
-|---|---|---|
-| Organization identity | The page has Organization structured data (or `Corporation`, `LocalBusiness`, `OnlineStore`, `Brand`) with `name`, `url` and `sameAs`. | `sameAs` links to official profiles let an agent confirm the brand is who it says it is, and connect the page to what it already knows about the brand. |
-
-### Catalog
-
-Both checks apply only to product pages.
-
-| Check | Passes when | Why it matters |
-|---|---|---|
-| Products readable by agents | Every Product has an offer with `price`, `priceCurrency` and `availability`. A price range (`AggregateOffer`) needs `lowPrice` and `priceCurrency`. | An agent comparing or buying needs the price and whether the item is in stock, as data and not as text in the page. |
-| Product detail for matching and comparison | Every Product has an identifier (`sku`, `mpn` or a `gtin`), plus `brand`, `image` and `description`. Ratings, return policy and shipping details are reported when found but aren't required. | Identifiers let an agent recognise the same product across sellers, which is what makes a price comparison possible. |
-
-Structured data means JSON-LD. Blocks that aren't valid JSON are skipped.
-
-## How the score works
-
-**Checks that don't apply are left out.** A blog post isn't marked down for having no price, and a product page isn't marked down for having no author. The score is the share of the applicable points that were earned, out of 100.
-
-**A product page is detected, or declared.** The catalog checks apply when the page has Product structured data or an `og:type` of product. A product page with neither looks like any other page, so pass `--expect product` to make missing product data a failure.
-
-**AI agents are split into three groups.** Blocking a search crawler (such as `OAI-SearchBot` or `PerplexityBot`) or a user-triggered agent (such as `ChatGPT-User`) removes the page from AI answers, so it fails the check. Blocking a training crawler (such as `GPTBot`) is a policy choice. It's reported and not scored.
-
-**"Fix next" is ordered by points.** The report ends with the three failed checks worth the most, each with what to change.
-
-## Readiness by assistant
-
-`--assistants` adds one row per assistant, because being ready for one doesn't mean being ready for all. Each depends on its own crawlers:
-
-| Assistant | Search crawler (builds the index its answers come from) | Live fetch for a user | Training |
-|---|---|---|---|
-| ChatGPT | `OAI-SearchBot` | `ChatGPT-User` | `GPTBot` |
-| Gemini and Google AI answers | `Googlebot` | | `Google-Extended` also controls grounding in the Gemini app |
-| Claude | `Claude-SearchBot` | `Claude-User` | `ClaudeBot` |
-| Perplexity | `PerplexityBot` | `Perplexity-User` | |
-| Microsoft Copilot | `Bingbot` | | |
-
-For each one the tool reads `robots.txt` and the page's indexing directives, and fetches the page once more under that search crawler's name to count the words it is served. The result is one of four:
-
-| Status | Meaning |
-|---|---|
-| `READY` | The search crawler may crawl the page and is served its content. |
-| `LIMITED` | The page can be indexed, but something holds it back: the crawler is served a near-empty page, snippet restrictions stop it being quoted, the live-fetch agent is blocked, or `Google-Extended` is blocked. |
-| `UNCONFIRMED` | Nothing blocks the crawler, but the request made under its name got a near-empty page and the crawler runs JavaScript. Only `Googlebot` is treated this way. Confirm with URL Inspection in Google Search Console. |
-| `BLOCKED` | `robots.txt` blocks the search crawler, the page says `noindex`, or the fetch failed. The page can't appear in that assistant's answers. |
-
-A blocked training crawler never changes the status. It is shown as a note, since it keeps a page out of training and not out of answers.
-
-```
-By assistant:
-  [      READY] ChatGPT: OAI-SearchBot may crawl it and is served 1842 words.
-  [UNCONFIRMED] Gemini and Google AI answers: a request naming Googlebot was served only 0 words, but Googlebot runs JavaScript and is often verified by address; confirm with the search engine's own URL inspection tool.
-  [      READY] Claude: Claude-SearchBot may crawl it and is served 1842 words.
-  [      READY] Perplexity: PerplexityBot may crawl it and is served 1842 words.
-  [      READY] Microsoft Copilot: Bingbot may crawl it and is served 1842 words.
-```
-
-That output is from a help-centre article on a hosted platform that pre-renders pages for the crawlers it recognises by name.
-
-## See what a crawler is served
-
-Some sites send AI crawlers a different page from the one a browser gets. Many JavaScript applications serve crawlers a pre-rendered copy, and some sites serve them less. By default the tool identifies as itself, so on such a site it audits a page no crawler receives.
-
-```
-python -m agent_readiness_check audit https://example.com/help/article --as OAI-SearchBot
-```
-
-`--as` takes any crawler name from the list in `src/agent_readiness_check/audit/core.py` and sends it on every request, including the ones for `robots.txt`, `llms.txt` and the sitemap. Run the audit both ways and compare. A page that scores well as a crawler and badly by default depends on the site recognising each crawler by name, so a new or unlisted agent gets the empty version.
-
-The request carries the crawler's name, which is what sites usually match on. It isn't the vendor's exact header and doesn't come from the vendor's network, so a site that verifies crawlers by IP address will treat it as an ordinary visitor.
-
-## Use it as a monitor
-
-`--min-score` makes the command exit with status 1 when any page scores below the threshold, so it can run on a schedule or in a release pipeline and catch a regression, such as a `robots.txt` change that blocks AI search crawlers. `--json` gives the full report for dashboards. With several URLs on one site, `robots.txt`, `llms.txt` and the sitemap are fetched once.
 
 ## AI visibility tracker
 
-The readiness check asks whether a page *could* be cited. `src/agent_readiness_check/visibility/tracker.py` asks whether the brand *is*: it puts the questions buyers ask to ChatGPT, Claude and Gemini, keeps every answer, counts where the brand and its competitors appear, and writes a one-page report and a workbook of the answers.
-
-![Sample report](docs/visibility-report-sample.png)
-
-*The sample above uses made-up answers for a made-up brand.*
+The readiness audit asks whether a page *could* be cited. The tracker asks whether the brand *is*: it puts the questions buyers ask to ChatGPT, Claude and Gemini, keeps every answer, counts where the brand and its competitors appear, and writes the report shown above and a workbook of every answer.
 
 ### Try it without keys
 
 ```
 pip install -e '.[visibility]'
-python -m agent_readiness_check visibility demo
+agent-readiness visibility demo
 ```
 
 That writes a sample report to `workspace/visibility/demo/`.
@@ -313,7 +125,7 @@ A brand that appears only in a cited source, and not in the answer text, is not 
 | Assistant | API | Default model | Web search |
 |---|---|---|---|
 | ChatGPT | OpenAI Responses API | `gpt-6.2-astra` | `web_search` tool |
-| Claude | Anthropic Messages API, through the official SDK | `claude-opus-5-5` | `web_search_20260209` tool |
+| Claude | Anthropic Messages API, through the official SDK | `claude-opus-5-5` | `web_search_20260209` tool, up to 10 searches per answer (`max_searches`) |
 | Gemini | Google `generateContent` | `gemini-4-hydrogen` | `google_search` grounding |
 
 Change the models in the config. For Claude, server-side refusal fallbacks are on: if a safety classifier declines, the API retries on a fallback model in the same call, and the model that actually answered is recorded with the response.
@@ -322,23 +134,201 @@ Change the models in the config. For Claude, server-side refusal fallbacks are o
 
 ```
 python -m agent_readiness_check visibility run --min-appearance-rate 0.3
+python -m agent_readiness_check visibility-compare --results workspace/visibility/<new>/results.json --baseline workspace/visibility/<old>/results.json
 ```
 
-The command exits with status 1 when the appearance rate is below the minimum, so a scheduled run can raise an alarm. Keep the dated result folders to compare runs.
+The first command exits with status 1 when the appearance rate is below the minimum, so a scheduled run can raise an alarm. Keep the dated result folders: `visibility-compare` reports owned-domain citation rates, prompt-cluster uncertainty and what changed between two comparable runs. It refuses two runs that differ in brand, prompts, engines, models, search settings or repeat counts.
 
 ### What to know before trusting a number
 
 - **APIs are not the apps.** The ChatGPT, Claude and Gemini apps can answer differently from their APIs: different system prompts, personalisation, location and search behaviour. This measures the API.
 - **Answers vary.** One run per prompt is a snapshot. Use `runs_per_prompt` of 3 or more before drawing conclusions from small differences.
 - **Name matching is literal.** A brand whose name is a common word ("Dock", "Notion") will match unrelated uses of that word. Check the workbook, and prefer distinctive aliases and domains.
+- **A citation is not a mention.** Prompts that name your brand are left out of the counts, so citations of your own site in those answers, such as help-centre articles cited for a setup question, don't raise the appearance rate.
 - **Being named is not being recommended.** The count says the brand appeared. The model's note on each answer says how it was described, and that note is a judgment, not a count.
 - **It costs money.** Each prompt on each engine is a paid call, most with web search. Ten prompts on three engines is 30 calls plus one to interpret them. `--dry-run` shows the plan, and `--max-calls` (200 by default) refuses a bigger run. `--prompts 3,20-25` asks only those prompts and writes the report to its own folder, which is the cheap way to try new prompts. `report --results <main> --merge <other>` then adds those prompts and answers to an earlier run and interprets the combined set again.
 
+## Readiness audit
+
+It asks four questions of a page and scores each:
+
+| Question | Points | Checks |
+|---|---|---|
+| **Access:** can AI crawlers and agents fetch the page and quote it? | 30 | AI search and user agents allowed in `robots.txt` (10), no `noindex` or snippet restrictions (8), content present without JavaScript (4), links a crawler can follow (4), a sitemap a crawler can find (4) |
+| **Answers:** is the content shaped so an answer engine can lift and cite it? | 40 | Sections open with a direct answer (8), one `h1` with section headings (6), questions asked and answered (6), lists or tables (4), claims backed by figures and sources (4), structured data matches the visible page (4), page metadata (3), articles dated and attributed (3), well-formed `llms.txt` (2) |
+| **Identity:** can an agent tell who is behind the page? | 10 | Organization data with name, URL and links to official profiles (10) |
+| **Catalog:** can an agent read what is for sale, at what price? | 20 | Product data with price, currency and availability (15), identifier, brand, image and description (5) |
+
+### Run it
+
+```sh
+python -m agent_readiness_check audit https://example.com
+python -m agent_readiness_check audit https://shop.example/item --expect product
+python -m agent_readiness_check audit https://example.com/a https://example.com/b --min-score 70
+python -m agent_readiness_check audit https://example.com --json
+python -m agent_readiness_check audit https://example.com --as OAI-SearchBot
+python -m agent_readiness_check audit https://example.com --assistants
+python -m agent_readiness_check audit https://example.com --sitemap https://example.com/files/sitemapindex.xml
+```
+
+Output for `https://example.com`:
+
+```
+Agent readiness for https://example.com: 28/100
+
+Access: 18/30
+  [PASS] AI search and user agents can fetch the page (10): No robots.txt, so nothing is blocked.
+  [PASS] Page can be indexed and quoted (8): No noindex or snippet restrictions.
+  [FAIL] Content readable without JavaScript (4): Only 25 words of text in the server's HTML.
+  [FAIL] Links a crawler can follow (4): 0 links to other pages on the site in the server's HTML (expected at least 3).
+  [FAIL] A crawler can find the sitemap (4): No sitemap found.
+Answers: 0/25
+  [FAIL] Headings give the page a clear structure (6): 0 h1 headings (expected 1); 0 section headings (expected at least 2)
+  [FAIL] Questions are asked and answered (6): No FAQPage, QAPage or HowTo data, and 0 question headings.
+  [ N/A] Sections open with a direct answer (8): No sections to judge.
+  [FAIL] Lists or tables that can be lifted (4): No list with 3 or more items, and no table.
+  [FAIL] Claims backed by figures and sources (4): No links to outside sources; 0 figures (expected at least 3).
+  [ N/A] Structured data matches the visible page (4): No FAQ or product data to compare.
+  [FAIL] Page metadata (3): No meta description; no canonical link; no og:title.
+  [FAIL] llms.txt (2): No llms.txt.
+  [ N/A] Articles are dated and attributed (3): Not an article.
+Identity: 0/10
+  [FAIL] Organization identity (10): No Organization structured data.
+Catalog: not applicable
+  [ N/A] Products readable by agents (15): Not a product page.
+  [ N/A] Product detail for matching and comparison (5): Not a product page.
+
+Fix next:
+  1. (+10) Add Organization structured data with name, url and sameAs.
+  2. (+6) Use one h1 for the page topic and h2/h3 headings for each section.
+  3. (+6) Phrase section headings as the questions people ask and answer each directly underneath, or add FAQPage structured data.
+```
+
+### How each check works
+
+Each check is one rule applied to the HTML the server returns, plus `robots.txt`, `llms.txt` and `sitemap.xml` from the site's root.
+
+#### Access
+
+| Check | Passes when | Why it matters |
+|---|---|---|
+| AI search and user agents can fetch the page | `robots.txt` allows the page for every search crawler (`OAI-SearchBot`, `Claude-SearchBot`, `PerplexityBot`, `Googlebot`, `Bingbot`) and every user-triggered agent (`ChatGPT-User`, `Claude-User`, `Perplexity-User`). No `robots.txt` counts as allowed. OpenAI and Perplexity say their user-triggered fetches may not follow `robots.txt`, so a block there states a preference more than it enforces one. | An engine that can't fetch a page can't cite it. `Googlebot` and `Bingbot` are included because Google's and Microsoft's AI answers draw on their search indexes. |
+| Page can be indexed and quoted | Neither the robots meta tag nor the `X-Robots-Tag` header contains `noindex`, `nosnippet`, `none` or `max-snippet:0`. | These directives tell an engine to leave the page out or not to quote it, which removes it from answers even when it can be fetched. |
+| Content readable without JavaScript | The server's HTML has at least 100 words of visible text. Text inside `script`, `style`, `noscript`, `template` and `svg` isn't counted. | Most AI crawlers don't run JavaScript. A page that builds its content in the browser reaches them empty. The threshold is low on purpose: it catches empty shells, not thin pages. |
+| Links a crawler can follow | The server's HTML has at least 3 links to other pages on the same site. Links to the page itself, to other sites, and `#`, `mailto:` and `tel:` links don't count. | Google and Bing accept submitted pages. OpenAI's, Anthropic's and Perplexity's crawlers have no such console, so they find pages by following links. A page with none is a dead end. |
+| A crawler can find the sitemap | `robots.txt` has a `Sitemap:` line, or `/sitemap.xml` contains a `urlset` or `sitemapindex`. A sitemap kept at another address and passed with `--sitemap` fails unless `robots.txt` declares it. | A sitemap only helps a crawler that knows where it is. One submitted to Google and Bing by hand, and declared nowhere, doesn't exist for every other crawler. |
+
+#### Answers
+
+| Check | Passes when | Why it matters |
+|---|---|---|
+| Headings give the page a clear structure | Exactly one `h1`, and at least two `h2` or `h3` headings. | Answer engines lift passages, not pages. Headings tell them where a passage starts and what it's about. |
+| Questions are asked and answered | The page has `FAQPage`, `QAPage` or `HowTo` structured data, with a name and answer text for every question, or at least two `h2`/`h3` headings that end in "?" or start with a question word (how, what, why, when, where, which, who, can, does, do, is, are, should). | People ask assistants questions. A page that states the question and answers it underneath is the easiest kind to match and quote. |
+| Sections open with a direct answer | Looks at the first block of text under each `h2`/`h3`. Passes when at least half of them are 8 to 80 words long. If the page has question headings, only those sections are judged. Not applicable to a page with no sections. | An answer engine quotes the passage right under the heading. A short answer first, with the detail after it, can be lifted whole. A 300-word run-up can't. |
+| Lists or tables that can be lifted | The page has at least 3 list items, or a table with at least 2 rows. | Steps and comparisons are quoted as lists and tables, and are much easier to lift when the page already has them in that form. |
+| Claims backed by figures and sources | The text has at least 3 figures, and at least one link to another site. If the page has a `main` or `article` element, only links inside it count. Not applicable to product pages. | The research that named GEO tested ways of rewriting content and reported that adding citations and statistics were among the changes that raised visibility in generative answers. Links in the footer don't count as citing a source. |
+| Structured data matches the visible page | Every FAQ question name and every product name in the structured data also appears in the visible text. Not applicable when the page has neither. | Google's guidance for its AI features says structured data must match the visible text. Markup that describes content the visitor can't see doesn't meet that bar. |
+| Page metadata | Title, meta description, canonical link, `og:title` and the `lang` attribute on `html` are all present, and the description doesn't just repeat the title. A differing `og:title` is noted. | These tell an engine what the page is, which URL is the real one and what language it's in. |
+| `llms.txt` | `/llms.txt` exists, its first line is a `# Title`, and it has at least one `[title](url)` link. | The file is a short guide to a site written for language models. An empty or malformed one gives them nothing to follow. It carries the fewest points because adoption is uneven: Google says its AI features need no new machine-readable files. |
+| Articles are dated and attributed | Applies only to pages with Article structured data or an `og:type` of article. Passes when there's a publication or modification date and an author, in the structured data or in meta tags. | Engines prefer sources they can date and attribute, and a stale or anonymous article is less likely to be cited. |
+
+#### Identity
+
+| Check | Passes when | Why it matters |
+|---|---|---|
+| Organization identity | The page has Organization structured data (or `Corporation`, `LocalBusiness`, `OnlineStore`, `Brand`) with `name`, `url` and `sameAs`. | `sameAs` links to official profiles let an agent confirm the brand is who it says it is, and connect the page to what it already knows about the brand. |
+
+#### Catalog
+
+Both checks apply only to product pages.
+
+| Check | Passes when | Why it matters |
+|---|---|---|
+| Products readable by agents | Every Product has an offer with `price`, `priceCurrency` and `availability`. A price range (`AggregateOffer`) needs `lowPrice` and `priceCurrency`. | An agent comparing or buying needs the price and whether the item is in stock, as data and not as text in the page. |
+| Product detail for matching and comparison | Every Product has an identifier (`sku`, `mpn` or a `gtin`), plus `brand`, `image` and `description`. Ratings, return policy and shipping details are reported when found but aren't required. | Identifiers let an agent recognise the same product across sellers, which is what makes a price comparison possible. |
+
+Structured data means JSON-LD. Blocks that aren't valid JSON are skipped.
+
+### How the score works
+
+**Checks that don't apply are left out.** A blog post isn't marked down for having no price, and a product page isn't marked down for having no author. The score is the share of the applicable points that were earned, out of 100.
+
+**A product page is detected, or declared.** The catalog checks apply when the page has Product structured data or an `og:type` of product. A product page with neither looks like any other page, so pass `--expect product` to make missing product data a failure.
+
+**AI agents are split into three groups.** Blocking a search crawler (such as `OAI-SearchBot` or `PerplexityBot`) or a user-triggered agent (such as `ChatGPT-User`) removes the page from AI answers, so it fails the check. Blocking a training crawler (such as `GPTBot`) is a policy choice. It's reported and not scored.
+
+**"Fix next" is ordered by points.** The report ends with the three failed checks worth the most, each with what to change.
+
+### Readiness by assistant
+
+`--assistants` adds one row per assistant, because being ready for one doesn't mean being ready for all. Each depends on its own crawlers:
+
+| Assistant | Search crawler (builds the index its answers come from) | Live fetch for a user | Training |
+|---|---|---|---|
+| ChatGPT | `OAI-SearchBot` | `ChatGPT-User` | `GPTBot` |
+| Gemini and Google AI answers | `Googlebot` | | `Google-Extended` also controls grounding in the Gemini app |
+| Claude | `Claude-SearchBot` | `Claude-User` | `ClaudeBot` |
+| Perplexity | `PerplexityBot` | `Perplexity-User` | |
+| Microsoft Copilot | `Bingbot` | | |
+
+For each one the tool reads `robots.txt` and the page's indexing directives, and fetches the page once more under that search crawler's name to count the words it is served. The result is one of four:
+
+| Status | Meaning |
+|---|---|
+| `READY` | The search crawler may crawl the page and is served its content. |
+| `LIMITED` | The page can be indexed, but something holds it back: the crawler is served a near-empty page, snippet restrictions stop it being quoted, the live-fetch agent is blocked, or `Google-Extended` is blocked. |
+| `UNCONFIRMED` | Nothing blocks the crawler, but the request made under its name got a near-empty page and the crawler runs JavaScript. Only `Googlebot` is treated this way. Confirm with URL Inspection in Google Search Console. |
+| `BLOCKED` | `robots.txt` blocks the search crawler, the page says `noindex`, or the fetch failed. The page can't appear in that assistant's answers. |
+
+A blocked training crawler never changes the status. It is shown as a note, since it keeps a page out of training and not out of answers.
+
+```
+By assistant:
+  [      READY] ChatGPT: OAI-SearchBot may crawl it and is served 1842 words.
+  [UNCONFIRMED] Gemini and Google AI answers: a request naming Googlebot was served only 0 words, but Googlebot runs JavaScript and is often verified by address; confirm with the search engine's own URL inspection tool.
+  [      READY] Claude: Claude-SearchBot may crawl it and is served 1842 words.
+  [      READY] Perplexity: PerplexityBot may crawl it and is served 1842 words.
+  [      READY] Microsoft Copilot: Bingbot may crawl it and is served 1842 words.
+```
+
+That output is from a help-centre article on a hosted platform that pre-renders pages for the crawlers it recognises by name.
+
+### See what a crawler is served
+
+Some sites send AI crawlers a different page from the one a browser gets. Many JavaScript applications serve crawlers a pre-rendered copy, and some sites serve them less. By default the tool identifies as itself, so on such a site it audits a page no crawler receives.
+
+```
+python -m agent_readiness_check audit https://example.com/help/article --as OAI-SearchBot
+```
+
+`--as` takes any crawler name from the list in `src/agent_readiness_check/audit/core.py` and sends it on every request, including the ones for `robots.txt`, `llms.txt` and the sitemap. Run the audit both ways and compare. A page that scores well as a crawler and badly by default depends on the site recognising each crawler by name, so a new or unlisted agent gets the empty version.
+
+The request carries the crawler's name, which is what sites usually match on. It isn't the vendor's exact header and doesn't come from the vendor's network, so a site that verifies crawlers by IP address will treat it as an ordinary visitor.
+
+### Use it as a monitor
+
+`--min-score` makes the command exit with status 1 when any page scores below the threshold, so it can run on a schedule or in a release pipeline and catch a regression, such as a `robots.txt` change that blocks AI search crawlers. `--json` gives the full report for dashboards. With several URLs on one site, `robots.txt`, `llms.txt` and the sitemap are fetched once.
+
+## Site audits and task evaluations
+
+The [site audit workflow](docs/site-audits.md) runs the readiness checks across a bounded crawl of one or more sites, such as a marketing site and its help centre:
+
+```sh
+mkdir -p workspace/config
+cp examples/site.json workspace/config/site.json
+# Set your website and help-centre roots in the local config.
+agent-readiness site --config workspace/config/site.json --output workspace/audits/baseline
+```
+
+It keeps the response evidence for every page, tells apart pages that were missing, blocked or couldn't be fetched, applies rules per page type, and groups recommendations that come from a shared template. Runs can be replayed offline from snapshots and compared. A check that couldn't be decided stays unknown, and the weights are heuristics, not predictions of citation.
+
+`agent-readiness evaluate` drafts tasks from the captured pages for a person to review, and then scores a model's extracted fields and supporting quotes against them. It scores nothing until the references are reviewed and pinned to a snapshot. Site profiles, page snapshots and customer-specific task labels stay out of Git.
+
 ## Design choices
 
-**Fixed rules, no model.** Every check is deterministic, so the same page always gets the same score and a failure points to one specific thing to fix. A model would add cost and variation without making these checks better.
+**The audit uses fixed rules, no model.** Every check is deterministic, so the same page always gets the same score and a failure points to one specific thing to fix. A model would add cost and variation without making these checks better.
 
-**Where a model would help.** Whether an answer under a heading is correct and complete, whether a returns policy is clear enough to act on, and whether the brand is actually recommended when someone asks an assistant, all need judgment or live measurement. Those belong in a second layer with their own evaluation set, and are not in this version.
+**Models only where judgment is needed.** The readiness audit uses none. Whether the brand is actually named when someone asks an assistant is measured live by the visibility tracker, which uses a model only to interpret answers and checks every figure that model states against the counts. Whether an answer under a heading is correct and complete is what the task evaluation measures, against references a person has reviewed.
 
 **The server's HTML is what counts.** The tool reads what a crawler without JavaScript receives. Content and structured data added later in the browser are treated as missing, because for most AI crawlers they are.
 
@@ -354,11 +344,10 @@ The command exits with status 1 when the appearance rate is below the minimum, s
 - **Figures and sources:** [GEO: Generative Engine Optimization](https://arxiv.org/abs/2311.09735) (Aggarwal et al., KDD 2024), which reports visibility gains of up to 40% in generative engine responses and notes that what works varies by domain.
 - **Direct answers, question headings, lists and tables:** common answer engine optimization practice. These rest on practitioner experience more than published measurement, and their thresholds are judgment calls.
 
-## Limits
+## Limits of the readiness audit
 
 - The per-assistant rows say whether a page can be crawled and what it is served. They don't say whether the assistant will cite it. Assistants also draw on other search indexes that their documentation doesn't fully list.
 - The per-assistant fetch has the same weakness as `--as`: it sends the crawler's name from an ordinary address, so a site that verifies crawlers by address serves it the ordinary page.
-
 - The readiness check measures readiness, not results. To measure results, use the [AI visibility tracker](#ai-visibility-tracker).
 - It doesn't check whether an agent can complete a purchase: no checkout, cart or agent payment protocol is tested.
 - It reads one page at a time and doesn't crawl. Organization data that only appears on the home page won't be found on a product page.
@@ -367,6 +356,24 @@ The command exits with status 1 when the appearance rate is below the minimum, s
 - It only reads JSON-LD structured data, not microdata or RDFa.
 - By default it identifies itself as `agent-readiness-check`. Use `--as` for a site that serves AI crawlers different content. A site that blocks crawlers at a firewall and not in `robots.txt`, or verifies them by IP address, can't be checked from outside.
 - The list of AI agents in `src/agent_readiness_check/audit/core.py` changes as vendors rename their crawlers. Check it against their documentation.
+
+## Repository layout
+
+```text
+src/agent_readiness_check/
+  audit/          # page checks, site discovery, policies, snapshots and reports
+  visibility/     # provider calls, visibility reports and run comparisons
+  evaluation/     # task drafting, prompt export and field/quote scoring
+  resources/      # packaged offline demo data
+  cli.py          # the agent-readiness command
+examples/         # sample site, visibility and environment configuration
+requirements/     # optional dependency list
+tests/            # automated checks
+docs/             # workflow guides and the sample report
+workspace/        # ignored: local configuration, tasks and generated reports
+```
+
+Local configuration and every generated file go under `workspace/`, which Git ignores. API keys go in `.env` at the working-directory root, also ignored.
 
 ## Tests
 
