@@ -12,7 +12,7 @@ People now ask an assistant instead of searching, and assistants read, compare a
 |---|---|---|
 | [AI visibility tracker](#ai-visibility-tracker) | Do ChatGPT, Claude and Gemini name the brand when buyers ask, who do they name instead, and which sites do they cite? | `visibility` |
 | [Readiness audit](#readiness-audit) | Can AI crawlers fetch a page, can answer engines quote it, and can agents read who is behind it and what it sells? Scored out of 100 with what to fix first. | `audit` |
-| [Site audit](#site-audits-and-task-evaluations) | The same questions across a bounded crawl of a site, with the evidence for every page kept | `site` |
+| [Site audit](#site-audits-and-task-evaluations) | The same questions across a bounded crawl of a site, plus what AI crawlers are actually served and which pages they can reach by following links | `site` |
 | [Task evaluation](#site-audits-and-task-evaluations) | Can a model pull the right facts, with supporting quotes, from the captured pages? | `evaluate` |
 
 ## Install
@@ -320,7 +320,7 @@ cp examples/site.json workspace/config/site.json
 agent-readiness site --config workspace/config/site.json --output workspace/audits/baseline
 ```
 
-It keeps the response evidence for every page, tells apart pages that were missing, blocked or couldn't be fetched, applies rules per page type, and groups recommendations that come from a shared template. Runs can be replayed offline from snapshots and compared. A check that couldn't be decided stays unknown, and the weights are heuristics, not predictions of citation.
+It keeps the response evidence for every page, tells apart pages that were missing, blocked or couldn't be fetched, applies rules per page type, and groups recommendations that come from a shared template. It also fetches every page again as the named AI crawlers and flags pages where they are served less text or fewer links, then follows the links a crawler is served from each home page to show which pages it can reach and in how many clicks, and whether the sites link to each other. Runs can be replayed offline from snapshots and compared. A check that couldn't be decided stays unknown, and the weights are heuristics, not predictions of citation.
 
 `agent-readiness evaluate` drafts tasks from the captured pages for a person to review, and then scores a model's extracted fields and supporting quotes against them. It scores nothing until the references are reviewed and pinned to a snapshot. Site profiles, page snapshots and customer-specific task labels stay out of Git.
 

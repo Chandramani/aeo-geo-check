@@ -51,6 +51,24 @@ Catalog/checkout checks apply to explicitly transactional product pages. A help 
 
 Fixes are grouped by origin, page type and failed check. This identifies possible template fixes without claiming all pages share a proven underlying cause. The report names a general website-CMS or help-portal/content owner; review actual publishing settings before changing them.
 
+## What crawlers are served, and what they can reach
+
+Many sites recognise AI crawlers by the name in the User-Agent header and serve them a different page: a pre-rendered copy, or sometimes an empty shell. The audit's own fetch can then score a page no crawler ever receives. Two additions cover this.
+
+**Crawlers are served the same page.** Every assessed page is fetched again under each name in `crawler_agents` (by default `OAI-SearchBot`, `Claude-SearchBot` and `Googlebot`) and compared with the audit's own fetch. A crawler fails when it is refused, or is served under half the words, or fewer than three links to the site where the audit's fetch had them. Googlebot runs JavaScript, so a shortfall there is marked unconfirmed rather than failed; confirm it with URL Inspection in Search Console. A crawler that `robots.txt` disallows is skipped, since the access check already reports that. This is a scored check (4 points, high severity when a crawler gets less), and it appears with the other fixes.
+
+**What a crawler can reach.** Starting at each site's home page as `reachability_agent` (default `OAI-SearchBot`), the audit follows only the links that crawler is served, across the configured sites, up to `reachability_limit` pages per site (default 50). For each site it reports the pages reached and how many clicks from the home page, which audited pages were not reached, whether a sitemap is discoverable as a second route, and whether the other configured sites link to it. Audited pages that weren't reached become a fix, of high severity when there is no discoverable sitemap either. "Not reached" means not reached within the limit by following links from the home page; a crawler may still find a page through links from elsewhere on the web.
+
+**Links between the sites.** For each pair of configured sites, how many audited pages on one link to the other. A help centre that nothing on the main site links to has to be found some other way.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `crawler_agents` | `["OAI-SearchBot", "Claude-SearchBot", "Googlebot"]` | Crawlers to compare against the audit's own fetch. `[]` turns the check off. |
+| `reachability_agent` | `"OAI-SearchBot"` | The crawler whose links are followed. `null` turns the walk off. |
+| `reachability_limit` | `50` | Pages fetched per site during the walk, 1–500. |
+
+The requests carry the crawler's name but come from this machine, not the vendor's network, so a site that verifies crawlers by IP address serves them its ordinary page. Each page fetched as a crawler adds one request per name, and the walk adds up to `reachability_limit` per site. Both are captured, so `--replay` reproduces them offline. Policy version 2 adds the parity check, so runs made before it can't be used as a `--baseline`.
+
 ## Replay and monitor
 
 ```sh

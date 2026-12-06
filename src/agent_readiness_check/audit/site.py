@@ -16,7 +16,13 @@ from pathlib import Path
 from urllib.parse import urljoin
 
 from agent_readiness_check.audit import core as ar
-from agent_readiness_check.audit.policies import POLICY_VERSION, apply_policy, page_type
+from agent_readiness_check.audit import crawlers
+from agent_readiness_check.audit.policies import (
+    POLICY_VERSION,
+    apply_policy,
+    page_type,
+    summarize_checks,
+)
 from agent_readiness_check.audit.report import aggregate, compare, write_report
 from agent_readiness_check.audit.snapshots import (
     Fetcher,
@@ -72,6 +78,9 @@ def validate_config(config):
         "timeout_seconds": 12,
         "max_bytes": 2_000_000,
         "exclude_patterns": DEFAULT_EXCLUDES,
+        "crawler_agents": crawlers.DEFAULT_AGENTS,
+        "reachability_agent": "OAI-SearchBot",
+        "reachability_limit": 50,
     }
     for key, value in defaults.items():
         config.setdefault(key, value)
@@ -94,6 +103,19 @@ def validate_config(config):
         raise ValueError("Body limit must be 1 KB–10 MB")
     for pattern in config["exclude_patterns"]:
         re.compile(pattern)
+    agents = config["crawler_agents"]
+    if not isinstance(agents, list) or set(agents) - crawlers.known_agents():
+        raise ValueError(
+            "crawler_agents must list AI search or user agents: "
+            + ", ".join(sorted(crawlers.known_agents()))
+        )
+    if config["reachability_agent"] not in crawlers.known_agents() | {None}:
+        raise ValueError("reachability_agent must be an AI search or user agent, or null")
+    if (
+        type(config["reachability_limit"]) is not int
+        or not 1 <= config["reachability_limit"] <= 500
+    ):
+        raise ValueError("Reachability limit must be 1–500")
     for site in config["sites"]:
         if (
             site.get("brand_identity_url")
@@ -151,6 +173,20 @@ def evidence_state(result):
     return "assessed"
 
 
+def crawler_views(fetcher, robots, url, agents):
+    """What each named crawler is served for `url`, respecting its robots rules."""
+    views = {}
+    for agent in agents:
+        state = robots_state(robots)
+        if state == "unknown":
+            views[agent] = {"state": "unknown", "error": "robots.txt unreadable"}
+        elif state == "known" and not robots_allow(robots.body, url, agent):
+            views[agent] = {"state": "skipped", "reason": "disallowed by robots.txt"}
+        else:
+            views[agent] = crawlers.served(fetcher.fetch(url, agent), url)
+    return views
+
+
 def run(config, output, fetcher=None, log=print):
     config = validate_config(config)
     output = Path(output)
@@ -168,7 +204,7 @@ def run(config, output, fetcher=None, log=print):
         config["max_bytes"],
         excluded,
     )
-    pages, discovery, site_files = [], {}, {}
+    pages, discovery, site_files, sitemap_ok = [], {}, {}, {}
     # Keep each host's robots policy and auxiliary responses separate.
     for site in config["sites"]:
         root = origin(site["root"])
@@ -251,6 +287,7 @@ def run(config, output, fetcher=None, log=print):
                 "detail": "No valid publicly discoverable sitemap found in the checked locations.",
             }
         )
+        sitemap_ok[root] = valid_discoverable
         queue = deque(site.get("seeds", [site["root"]]) + found)
         seen, attempts = set(), 0
         discovery[root] = {
@@ -335,6 +372,15 @@ def run(config, output, fetcher=None, log=print):
                         if inherited
                         else result.snapshot
                     )
+                if config["crawler_agents"]:
+                    row = crawlers.parity_check(
+                        crawlers.served(result, final),
+                        crawler_views(fetcher, robots, final, config["crawler_agents"]),
+                    )
+                    row["evidence"].update(source_url=final, snapshot=result.snapshot)
+                    record["checks"][crawlers.PARITY_CHECK] = row
+                    record.update(summarize_checks(record["checks"]))
+                record["_links"] = sorted(crawlers.links_on(page, final))
                 for href, _ in page.links:
                     if href and not href.startswith(
                         ("#", "mailto:", "tel:", "javascript:")
@@ -347,7 +393,30 @@ def run(config, output, fetcher=None, log=print):
         discovery[root]["limit_reached"] = bool(
             queue and attempts >= config["max_pages_per_site"]
         )
+    links_between = crawlers.cross_site_links(pages, config["sites"])
+    reachability = None
+    if config["reachability_agent"]:
+        robots_text = {
+            root: (
+                files["robots.txt"].body
+                if robots_state(files["robots.txt"]) == "known"
+                else "" if robots_state(files["robots.txt"]) == "absent" else None
+            )
+            for root, files in site_files.items()
+        }
+        reachability = crawlers.reachability(
+            config,
+            config["sites"],
+            pages,
+            fetcher.fetch,
+            robots_text,
+            excluded,
+            sitemap_ok,
+        )
+        log(f"reachability: followed links as {config['reachability_agent']}")
     sites, fixes = aggregate(pages)
+    if reachability:
+        fixes = crawlers.reach_fixes(reachability) + fixes
     report = {
         "schema_version": 1,
         "policy_version": POLICY_VERSION,
@@ -357,6 +426,8 @@ def run(config, output, fetcher=None, log=print):
         "pages": pages,
         "sites": sites,
         "fixes": fixes,
+        "reachability": reachability,
+        "links_between_sites": links_between,
     }
     write_report(report, output)
     dump(

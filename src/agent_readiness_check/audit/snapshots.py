@@ -41,6 +41,18 @@ def normalize(url):
     )
 
 
+def crawler_user_agent(name):
+    from agent_readiness_check.audit.core import crawler_user_agent as header
+
+    return header(name)
+
+
+def snapshot_key(url, user_agent=None):
+    """File name for a capture. Captures made as the audit itself keep the old key."""
+    text = url if not user_agent else url + "\n" + user_agent
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def dump(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -63,6 +75,7 @@ class FetchResult:
     sha256: str = ""
     snapshot: str | None = None
     snapshot_sha256: str = ""
+    user_agent: str | None = None   # the crawler named in the request; None for the audit's own name
 
     @property
     def available(self):
@@ -103,12 +116,14 @@ class Fetcher:
         self.cache = {}
         self.last_fetch = 0.0
 
-    def fetch(self, url):
+    def fetch(self, url, user_agent=None):
+        """Fetch as the audit itself, or as the named crawler in `user_agent`."""
         url = normalize(url)
-        if url in self.cache:
-            return self.cache[url]
+        if (url, user_agent) in self.cache:
+            return self.cache[(url, user_agent)]
         result = FetchResult(
-            url, url, fetched_at=datetime.now(timezone.utc).isoformat()
+            url, url, fetched_at=datetime.now(timezone.utc).isoformat(),
+            user_agent=user_agent,
         )
         start = time.perf_counter()
         try:
@@ -117,9 +132,12 @@ class Fetcher:
             remaining = self.delay - (time.monotonic() - self.last_fetch)
             if remaining > 0:
                 time.sleep(remaining)
-            request = urllib.request.Request(
-                url, headers={"User-Agent": "agent-readiness-check/1.0 site-audit"}
+            header = (
+                crawler_user_agent(user_agent)
+                if user_agent
+                else "agent-readiness-check/1.0 site-audit"
             )
+            request = urllib.request.Request(url, headers={"User-Agent": header})
             try:
                 response = self.opener.open(request, timeout=self.timeout)
             except urllib.error.HTTPError as exc:
@@ -150,7 +168,7 @@ class Fetcher:
         ) as exc:
             result.error_type = type(exc).__name__
         result.duration_ms = (time.perf_counter() - start) * 1000
-        key = hashlib.sha256(url.encode()).hexdigest()
+        key = snapshot_key(url, user_agent)
         self.output.mkdir(parents=True, exist_ok=True)
         if result.body:
             result.snapshot = f"snapshots/{key}.txt"
@@ -159,7 +177,7 @@ class Fetcher:
             path.write_text(result.body)
             result.snapshot_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
         dump(self.output / "fetches" / f"{key}.json", result.metadata())
-        self.cache[url] = result
+        self.cache[(url, user_agent)] = result
         return result
 
 
@@ -187,16 +205,19 @@ class SnapshotFetcher:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 if target.resolve() != file:
                     shutil.copyfile(file, target)
-            self.records[data["requested_url"]] = FetchResult(**data)
+            self.records[(data["requested_url"], data.get("user_agent"))] = FetchResult(
+                **data
+            )
             dump(
                 self.output / "fetches" / path.name,
                 {k: v for k, v in data.items() if k != "body"},
             )
 
-    def fetch(self, url):
+    def fetch(self, url, user_agent=None):
         url = normalize(url)
         return self.records.get(
-            url, FetchResult(url, url, error_type="not_in_snapshot")
+            (url, user_agent),
+            FetchResult(url, url, error_type="not_in_snapshot", user_agent=user_agent),
         )
 
 
