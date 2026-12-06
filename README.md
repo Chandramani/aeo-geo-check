@@ -279,7 +279,7 @@ Each run writes three files to `workspace/visibility/<brand>-<date>/`:
 | `brand` | Name, other spellings (`aliases`) and `domains`. All three count as a mention in an answer. |
 | `competitors` | Name, other spellings (`aliases`) and `domains`. Two companies that have merged can be one entry, with both names as aliases. The optional `group` (`leader` or `peer`) is a label carried into the workbook. |
 | `prompts` | The questions to ask. A prompt that names your brand is asked but left out of the counts, since the answer is bound to mention it. Those prompts are numbered last, whatever their place in the file. Write them the way a buyer would type them, one question each. A prompt can be a string or `{"text": ..., "dimension": ...}`; with a dimension (category, problem-led, alternatives and so on) the report also breaks the appearance rate down by kind of question. |
-| `engines` | One entry per assistant: `provider` (`openai`, `anthropic` or `google`), `model`, the name of the environment variable holding its key, and whether to use web search |
+| `engines` | One entry per assistant: `provider` (`openai`, `anthropic` or `google`), `model`, the name of the environment variable holding its key, and whether to use web search. For Claude, `max_searches` caps the web searches per answer (10 by default). |
 | `runs_per_prompt` | Ask each prompt this many times. Answers vary, so more runs give a steadier number at more cost. |
 | `analysis` | The model that interprets the answers. Set `enabled` to `false` to write the report by rule, or `judge_branded` to `false` to skip judging the answers to prompts that name your brand. |
 | `report` | `prepared_by`, `contact`, `confidential`, and how many competitors get a column in the prompt table |

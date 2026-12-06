@@ -248,7 +248,7 @@ def ask_anthropic(prompt: str, engine: dict, api_key: str, client=None) -> dict:
                # call. The model that actually answered is recorded with the response.
                "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
     if engine["web_search"]:
-        request["tools"] = [{"type": "web_search_20260209", "name": "web_search", "max_uses": 5}]
+        request["tools"] = [{"type": "web_search_20260209", "name": "web_search", "max_uses": engine.get("max_searches", 10)}]
     messages = [{"role": "user", "content": prompt}]
     response = client.beta.messages.create(messages=messages, **request)
     for _ in range(4):   # a long search turn can pause; sending it back resumes it

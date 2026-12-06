@@ -558,7 +558,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(answer["text"], "Acme Hub is fine.")
         self.assertEqual([s["url"] for s in answer["sources"]], ["https://a.example/1", "https://b.example/2"])
         self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[0]["tools"], [{"type": "web_search_20260209", "name": "web_search", "max_uses": 5}])
+        self.assertEqual(calls[0]["tools"], [{"type": "web_search_20260209", "name": "web_search", "max_uses": 10}])
         self.assertEqual((calls[0]["fallbacks"], calls[0]["betas"]), ("default", ["server-side-fallback-2026-07-01"]))
         self.assertEqual(calls[1]["messages"][1], {"role": "assistant", "content": paused.content})   # resumed, not restarted
         self.assertEqual(len(calls[1]["messages"]), 2)
