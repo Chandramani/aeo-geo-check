@@ -42,7 +42,7 @@ def normalize(url):
 
 
 def crawler_user_agent(name):
-    from agent_readiness_check.audit.core import crawler_user_agent as header
+    from aeo_geo_check.audit.core import crawler_user_agent as header
 
     return header(name)
 
@@ -135,7 +135,7 @@ class Fetcher:
             header = (
                 crawler_user_agent(user_agent)
                 if user_agent
-                else "agent-readiness-check/1.0 site-audit"
+                else "aeo-geo-check/1.0 site-audit"
             )
             request = urllib.request.Request(url, headers={"User-Agent": header})
             try:
@@ -221,7 +221,7 @@ class SnapshotFetcher:
         )
 
 
-def robots_allow(text, url, user_agent="agent-readiness-check"):
+def robots_allow(text, url, user_agent="aeo-geo-check"):
     """Longest matching robots group/rule, including wildcards and terminal anchors."""
     import re
     from urllib.parse import urlsplit

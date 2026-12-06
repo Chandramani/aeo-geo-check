@@ -23,7 +23,7 @@ COMMANDS = {
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0] in ("-h", "--help"):
-        print("Usage: agent-readiness COMMAND [options]\n")
+        print("Usage: aeo-geo COMMAND [options]\n")
         for name, (_, description) in COMMANDS.items():
             print(f"  {name:<20} {description}")
         print("\nUse COMMAND --help for workflow options.")
@@ -34,6 +34,6 @@ def main(argv=None):
             f"Unknown command: {command}. Use --help to list commands.", file=sys.stderr
         )
         return 2
-    module = importlib.import_module("agent_readiness_check." + COMMANDS[command][0])
+    module = importlib.import_module("aeo_geo_check." + COMMANDS[command][0])
     result = module.main(args)
     return result if isinstance(result, int) else 0

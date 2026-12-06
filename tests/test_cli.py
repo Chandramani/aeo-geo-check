@@ -5,7 +5,7 @@ import io
 import unittest
 from unittest.mock import Mock, patch
 
-from agent_readiness_check import cli
+from aeo_geo_check import cli
 
 
 class CliTests(unittest.TestCase):
@@ -25,5 +25,5 @@ class CliTests(unittest.TestCase):
         workflow.main.return_value = 3
         with patch.object(cli.importlib, "import_module", return_value=workflow) as importer:
             self.assertEqual(cli.main(["site", "--config", "example.json"]), 3)
-        importer.assert_called_once_with("agent_readiness_check.audit.site")
+        importer.assert_called_once_with("aeo_geo_check.audit.site")
         workflow.main.assert_called_once_with(["--config", "example.json"])

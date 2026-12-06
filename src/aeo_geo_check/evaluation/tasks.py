@@ -13,8 +13,8 @@ import sys
 import time
 from pathlib import Path
 
-from agent_readiness_check.audit import core as ar
-from agent_readiness_check.audit.snapshots import dump
+from aeo_geo_check.audit import core as ar
+from aeo_geo_check.audit.snapshots import dump
 
 
 def norm(text):
@@ -117,7 +117,7 @@ def draft_tasks(report_path, limit=25):
     ]
     # Alternate origins to avoid selecting the first site's entire inventory.
     groups = {}
-    from agent_readiness_check.audit.snapshots import origin
+    from aeo_geo_check.audit.snapshots import origin
 
     for page in selected:
         groups.setdefault(origin(page["url"]), []).append(page)
@@ -312,7 +312,7 @@ def score(tasks, predictions, pages):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(prog="agent-readiness evaluate", description=__doc__.splitlines()[0])
+    p = argparse.ArgumentParser(prog="aeo-geo evaluate", description=__doc__.splitlines()[0])
     p.add_argument("--audit", required=True, help="Captured site audit report.json")
     p.add_argument("--tasks")
     p.add_argument("--draft", action="store_true")
@@ -374,7 +374,7 @@ def main(argv=None):
         if args.engine_config:
             import os
 
-            from agent_readiness_check.visibility import tracker as av
+            from aeo_geo_check.visibility import tracker as av
 
             engine = json.loads(Path(args.engine_config).read_text())
             if len(requests) > args.max_calls or engine.get("web_search") is not False:

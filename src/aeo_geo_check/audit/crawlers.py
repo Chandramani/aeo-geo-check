@@ -16,8 +16,8 @@ from __future__ import annotations
 from collections import deque
 from urllib.parse import urljoin
 
-from agent_readiness_check.audit import core as ar
-from agent_readiness_check.audit.snapshots import normalize, origin, robots_allow
+from aeo_geo_check.audit import core as ar
+from aeo_geo_check.audit.snapshots import normalize, origin, robots_allow
 
 DEFAULT_AGENTS = ["OAI-SearchBot", "Claude-SearchBot", "Googlebot"]
 PARITY_CHECK = "Crawlers are served the same page"

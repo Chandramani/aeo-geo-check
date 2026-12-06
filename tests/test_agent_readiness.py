@@ -3,7 +3,7 @@ import io
 import unittest
 from unittest import mock
 
-from agent_readiness_check.audit import core as ar
+from aeo_geo_check.audit import core as ar
 
 BODY = "<p>" + "Road shoes built for daily training on pavement. " * 20 + "</p>"
 
@@ -495,7 +495,7 @@ class FetchAsTests(unittest.TestCase):
     def test_report_records_who_it_was_fetched_as(self):
         with mock.patch.object(ar, "fetch_response", lambda url, **kw: (PRODUCT_PAGE, {})), \
              mock.patch.object(ar, "fetch", lambda url, **kw: None):
-            self.assertEqual(ar.audit(URL)["fetched_as"], "agent-readiness-check")
+            self.assertEqual(ar.audit(URL)["fetched_as"], "aeo-geo-check")
             self.assertEqual(ar.audit(URL, fetch_as="PerplexityBot")["fetched_as"], "PerplexityBot")
 
 

@@ -1,10 +1,10 @@
-# agent-readiness-check
+# aeo-geo-check
 
-Measures whether AI assistants can find, quote and act on a website, and how often they actually name the brand behind it.
+Answer engine optimisation (AEO) and generative engine optimisation (GEO) checks: whether AI assistants can find, quote and act on a website, and how often they actually name the brand behind it.
 
 ![Sample AI visibility report](docs/visibility-report-sample.png)
 
-*A sample visibility report. The answers are made up for a made-up brand; `agent-readiness visibility demo` writes it without any API keys.*
+*A sample visibility report. The answers are made up for a made-up brand; `aeo-geo visibility demo` writes it without any API keys.*
 
 People now ask an assistant instead of searching, and assistants read, compare and buy on their behalf. A site built only for human visitors and classic search is often invisible or unusable to them. This repository has four tools for that, from "could an assistant use this page?" to "does it recommend us?":
 
@@ -22,18 +22,18 @@ Python 3.10 or later.
 ```sh
 pip install -e .                 # audits and task scoring: standard library only
 pip install -e '.[visibility]'   # the visibility tracker: API adapters and Excel reports
-agent-readiness --help
+aeo-geo --help
 ```
 
-The command is also available as `python -m agent_readiness_check`.
+The command is also available as `python -m aeo_geo_check`.
 
 ## Quick start
 
 ```sh
-agent-readiness visibility demo                    # sample report, no keys needed
-agent-readiness audit https://example.com          # score one page
-agent-readiness audit https://example.com --assistants   # and say which assistants can use it
-agent-readiness visibility run --dry-run           # plan a real visibility run; calls nothing
+aeo-geo visibility demo                        # sample report, no keys needed
+aeo-geo audit https://example.com              # score one page
+aeo-geo audit https://example.com --assistants # and say which assistants can use it
+aeo-geo visibility run --dry-run               # plan a real visibility run; calls nothing
 ```
 
 ## AI visibility tracker
@@ -44,7 +44,7 @@ The readiness audit asks whether a page *could* be cited. The tracker asks wheth
 
 ```
 pip install -e '.[visibility]'
-agent-readiness visibility demo
+aeo-geo visibility demo
 ```
 
 That writes a sample report to `workspace/visibility/demo/`.
@@ -67,13 +67,13 @@ That writes a sample report to `workspace/visibility/demo/`.
 3. **Check the plan.** This shows how many calls would be made and which keys were found, and calls nothing.
 
    ```
-   python -m agent_readiness_check visibility run --dry-run
+   python -m aeo_geo_check visibility run --dry-run
    ```
 
 4. **Run it.**
 
    ```
-   python -m agent_readiness_check visibility run
+   python -m aeo_geo_check visibility run
    ```
 
 Each run writes three files to `workspace/visibility/<brand>-<date>/`:
@@ -82,7 +82,7 @@ Each run writes three files to `workspace/visibility/<brand>-<date>/`:
 |---|---|
 | `report.html` | The snapshot, opening with a summary of five to seven findings, followed by every answer. Print it to PDF from a browser. |
 | `answers.xlsx` | The full text of every answer, with a yes/no column for the brand and for each competitor, plus sheets for prompts, competitors, cited sources and methodology |
-| `results.json` | The raw data. `python -m agent_readiness_check visibility report --results <file>` rebuilds the report from it without asking again; add `--judge` to judge the saved branded answers. |
+| `results.json` | The raw data. `python -m aeo_geo_check visibility report --results <file>` rebuilds the report from it without asking again; add `--judge` to judge the saved branded answers. |
 
 ### The config
 
@@ -133,8 +133,8 @@ Change the models in the config. For Claude, server-side refusal fallbacks are o
 ### Track it over time
 
 ```
-python -m agent_readiness_check visibility run --min-appearance-rate 0.3
-python -m agent_readiness_check visibility-compare --results workspace/visibility/<new>/results.json --baseline workspace/visibility/<old>/results.json
+python -m aeo_geo_check visibility run --min-appearance-rate 0.3
+python -m aeo_geo_check visibility-compare --results workspace/visibility/<new>/results.json --baseline workspace/visibility/<old>/results.json
 ```
 
 The first command exits with status 1 when the appearance rate is below the minimum, so a scheduled run can raise an alarm. Keep the dated result folders: `visibility-compare` reports owned-domain citation rates, prompt-cluster uncertainty and what changed between two comparable runs. It refuses two runs that differ in brand, prompts, engines, models, search settings or repeat counts.
@@ -162,13 +162,13 @@ It asks four questions of a page and scores each:
 ### Run it
 
 ```sh
-python -m agent_readiness_check audit https://example.com
-python -m agent_readiness_check audit https://shop.example/item --expect product
-python -m agent_readiness_check audit https://example.com/a https://example.com/b --min-score 70
-python -m agent_readiness_check audit https://example.com --json
-python -m agent_readiness_check audit https://example.com --as OAI-SearchBot
-python -m agent_readiness_check audit https://example.com --assistants
-python -m agent_readiness_check audit https://example.com --sitemap https://example.com/files/sitemapindex.xml
+python -m aeo_geo_check audit https://example.com
+python -m aeo_geo_check audit https://shop.example/item --expect product
+python -m aeo_geo_check audit https://example.com/a https://example.com/b --min-score 70
+python -m aeo_geo_check audit https://example.com --json
+python -m aeo_geo_check audit https://example.com --as OAI-SearchBot
+python -m aeo_geo_check audit https://example.com --assistants
+python -m aeo_geo_check audit https://example.com --sitemap https://example.com/files/sitemapindex.xml
 ```
 
 Output for `https://example.com`:
@@ -298,10 +298,10 @@ That output is from a help-centre article on a hosted platform that pre-renders 
 Some sites send AI crawlers a different page from the one a browser gets. Many JavaScript applications serve crawlers a pre-rendered copy, and some sites serve them less. By default the tool identifies as itself, so on such a site it audits a page no crawler receives.
 
 ```
-python -m agent_readiness_check audit https://example.com/help/article --as OAI-SearchBot
+python -m aeo_geo_check audit https://example.com/help/article --as OAI-SearchBot
 ```
 
-`--as` takes any crawler name from the list in `src/agent_readiness_check/audit/core.py` and sends it on every request, including the ones for `robots.txt`, `llms.txt` and the sitemap. Run the audit both ways and compare. A page that scores well as a crawler and badly by default depends on the site recognising each crawler by name, so a new or unlisted agent gets the empty version.
+`--as` takes any crawler name from the list in `src/aeo_geo_check/audit/core.py` and sends it on every request, including the ones for `robots.txt`, `llms.txt` and the sitemap. Run the audit both ways and compare. A page that scores well as a crawler and badly by default depends on the site recognising each crawler by name, so a new or unlisted agent gets the empty version.
 
 The request carries the crawler's name, which is what sites usually match on. It isn't the vendor's exact header and doesn't come from the vendor's network, so a site that verifies crawlers by IP address will treat it as an ordinary visitor.
 
@@ -317,7 +317,7 @@ The [site audit workflow](docs/site-audits.md) runs the readiness checks across 
 mkdir -p workspace/config
 cp examples/site.json workspace/config/site.json
 # Set your website and help-centre roots in the local config.
-agent-readiness site --config workspace/config/site.json --output workspace/audits/baseline
+aeo-geo site --config workspace/config/site.json --output workspace/audits/baseline
 ```
 
 It keeps the response evidence for every page, tells apart pages that were missing, blocked or couldn't be fetched, applies rules per page type, and groups recommendations that come from a shared template. It also fetches every page again as the named AI crawlers and flags pages where they are served less text or fewer links, then follows the links a crawler is served from each home page to show which pages it can reach and in how many clicks, and whether the sites link to each other. Runs can be replayed offline from snapshots and compared. A check that couldn't be decided stays unknown, and the weights are heuristics, not predictions of citation.
@@ -326,7 +326,7 @@ It keeps the response evidence for every page, tells apart pages that were missi
 
 *The top of a sample site audit, for two made-up sites. The help centre serves crawlers its articles without navigation links and its home page as an empty shell, so a crawler following links from the home page reaches one of its seven pages, and with no sitemap it has no other way in.*
 
-`agent-readiness evaluate` drafts tasks from the captured pages for a person to review, and then scores a model's extracted fields and supporting quotes against them. It scores nothing until the references are reviewed and pinned to a snapshot. Site profiles, page snapshots and customer-specific task labels stay out of Git.
+`aeo-geo evaluate` drafts tasks from the captured pages for a person to review, and then scores a model's extracted fields and supporting quotes against them. It scores nothing until the references are reviewed and pinned to a snapshot. Site profiles, page snapshots and customer-specific task labels stay out of Git.
 
 ## Design choices
 
@@ -358,18 +358,18 @@ It keeps the response evidence for every page, tells apart pages that were missi
 - The heading, question, direct-answer and evidence checks are heuristics about shape. They can't tell a good answer from a bad one, a relevant figure from a phone number, or a real source from any other outside link.
 - The direct-answer check measures the first block of text under a heading. On pages built from nested `div`s, that block may not be the paragraph a reader sees first.
 - It only reads JSON-LD structured data, not microdata or RDFa.
-- By default it identifies itself as `agent-readiness-check`. Use `--as` for a site that serves AI crawlers different content. A site that blocks crawlers at a firewall and not in `robots.txt`, or verifies them by IP address, can't be checked from outside.
-- The list of AI agents in `src/agent_readiness_check/audit/core.py` changes as vendors rename their crawlers. Check it against their documentation.
+- By default it identifies itself as `aeo-geo-check`. Use `--as` for a site that serves AI crawlers different content. A site that blocks crawlers at a firewall and not in `robots.txt`, or verifies them by IP address, can't be checked from outside.
+- The list of AI agents in `src/aeo_geo_check/audit/core.py` changes as vendors rename their crawlers. Check it against their documentation.
 
 ## Repository layout
 
 ```text
-src/agent_readiness_check/
+src/aeo_geo_check/
   audit/          # page checks, site discovery, policies, snapshots and reports
   visibility/     # provider calls, visibility reports and run comparisons
   evaluation/     # task drafting, prompt export and field/quote scoring
   resources/      # packaged offline demo data
-  cli.py          # the agent-readiness command
+  cli.py          # the aeo-geo command
 examples/         # sample site, visibility and environment configuration
 requirements/     # optional dependency list
 tests/            # automated checks

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from agent_readiness_check.visibility import tracker as av
+from aeo_geo_check.visibility import tracker as av
 
 ROOT = Path(__file__).resolve().parent.parent
 

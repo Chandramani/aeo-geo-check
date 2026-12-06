@@ -1,8 +1,8 @@
 import copy
 import unittest
 
-from agent_readiness_check.visibility import tracker as av
-from agent_readiness_check.visibility.metrics import compare_runs
+from aeo_geo_check.visibility import tracker as av
+from aeo_geo_check.visibility.metrics import compare_runs
 
 
 class EvidenceTests(unittest.TestCase):
@@ -47,7 +47,7 @@ class EvidenceTests(unittest.TestCase):
             compare_runs(self.results, other)
 
     def test_recommendations_require_review_and_cluster_repeats_stay_together(self):
-        from agent_readiness_check.visibility.metrics import cluster_interval
+        from aeo_geo_check.visibility.metrics import cluster_interval
 
         self.results["responses"][0]["recommendation"] = {
             "review_status": "reviewed",

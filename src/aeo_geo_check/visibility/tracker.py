@@ -1,14 +1,14 @@
 """Measure how often AI assistants mention a brand, and report on it.
 
-The readiness check (agent-readiness audit) asks whether a page could be cited.
+The readiness check (aeo-geo audit) asks whether a page could be cited.
 This asks whether the brand is: it puts the questions buyers ask to ChatGPT,
 Claude and Gemini, keeps every answer, counts where the brand and its
 competitors appear, and writes a one-page report plus a workbook of the answers.
 
-    python -m agent_readiness_check visibility demo                                   # sample report, no keys needed
-    python -m agent_readiness_check visibility run --config workspace/config/visibility.json --dry-run
-    python -m agent_readiness_check visibility run --config workspace/config/visibility.json
-    python -m agent_readiness_check visibility report --results workspace/visibility/<run>/results.json
+    python -m aeo_geo_check visibility demo                                   # sample report, no keys needed
+    python -m aeo_geo_check visibility run --config workspace/config/visibility.json --dry-run
+    python -m aeo_geo_check visibility run --config workspace/config/visibility.json
+    python -m aeo_geo_check visibility report --results workspace/visibility/<run>/results.json
 
 How it is put together:
 
@@ -452,7 +452,7 @@ def _compute_legacy(results: dict) -> dict:
 
 def compute(results: dict) -> dict:
     """Legacy counts plus explicit citation evidence and prompt-cluster uncertainty."""
-    from agent_readiness_check.visibility.metrics import enrich
+    from aeo_geo_check.visibility.metrics import enrich
     metrics = _compute_legacy(results)
     metrics['visibility_evidence'] = enrich(results, metrics)
     metrics['interval_method'] = 'prompt_cluster_bootstrap'
@@ -1214,13 +1214,13 @@ def write_outputs(results: dict, out_dir: str | Path, narrative: dict | None = N
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     metrics = compute(results)
-    from agent_readiness_check.audit.snapshots import dump
+    from aeo_geo_check.audit.snapshots import dump
     dump(out_dir / "visibility-evidence.json", metrics["visibility_evidence"])
     narrative = narrative or results.get("analysis") or rule_narrative(metrics)
     results["analysis"] = narrative
     paths = {"results": out_dir / "results.json", "report": out_dir / "report.html", "workbook": out_dir / "answers.xlsx"}
     paths["results"].write_text(json.dumps(results, indent=1), encoding="utf-8")
-    from agent_readiness_check.visibility.metrics import html_summary
+    from aeo_geo_check.visibility.metrics import html_summary
     rendered = build_html(results, metrics, narrative, sample)
     rendered = rendered.replace("</body>", html_summary(metrics["visibility_evidence"]) + "</body>")
     paths["report"].write_text(rendered, encoding="utf-8")
@@ -1262,7 +1262,7 @@ def add_branded_review(results: dict, metrics: dict, narrative: dict, client=Non
 
 def demo_results() -> dict:
     """Made-up answers for a made-up brand, to show the report without any API keys."""
-    config = validate_config(json.loads(files("agent_readiness_check.resources").joinpath("demo_visibility.json").read_text(encoding="utf-8")))
+    config = validate_config(json.loads(files("aeo_geo_check.resources").joinpath("demo_visibility.json").read_text(encoding="utf-8")))
     brand = config["brand"]["name"]
     leaders = [c["name"] for c in config["competitors"] if c["group"] == "leader"]
     peers = [c["name"] for c in config["competitors"] if c["group"] == "peer"]
@@ -1290,7 +1290,7 @@ def demo_results() -> dict:
 # ---------------------------------------------------------------------------- CLI
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="agent-readiness visibility", description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(prog="aeo-geo visibility", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
     runner = commands.add_parser("run", help="ask the assistants and write the report")
     runner.add_argument("--config", default="workspace/config/visibility.json")

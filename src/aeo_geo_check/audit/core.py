@@ -11,11 +11,11 @@ Every check is deterministic, so the same page always gets the same result.
 Standard library only.
 
 Usage:
-    python -m agent_readiness_check audit https://example.com
-    python -m agent_readiness_check audit https://example.com/a https://example.com/b --min-score 70
-    python -m agent_readiness_check audit https://shop.example/item --expect product --json
-    python -m agent_readiness_check audit https://example.com --as OAI-SearchBot
-    python -m agent_readiness_check audit https://example.com --assistants
+    python -m aeo_geo_check audit https://example.com
+    python -m aeo_geo_check audit https://example.com/a https://example.com/b --min-score 70
+    python -m aeo_geo_check audit https://shop.example/item --expect product --json
+    python -m aeo_geo_check audit https://example.com --as OAI-SearchBot
+    python -m aeo_geo_check audit https://example.com --assistants
 """
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ ASSISTANTS = [
     {"name": "Microsoft Copilot", "search": "Bingbot"},
 ]
 
-USER_AGENT = "agent-readiness-check/0.5"
+USER_AGENT = "aeo-geo-check/0.5"
 
 
 def crawler_user_agent(name: str) -> str:
@@ -791,7 +791,7 @@ def audit(url: str, expect: str | None = None, site: _Site | None = None,
     robots_txt, llms_txt, sitemap_xml = site.files(f"{parts.scheme}://{parts.netloc}/")
     elsewhere = (sitemap_url, fetch(sitemap_url, **extra)) if sitemap_url else None
     report = audit_content(url, html, robots_txt, llms_txt, sitemap_xml, headers, expect, elsewhere)
-    report["fetched_as"] = fetch_as or "agent-readiness-check"
+    report["fetched_as"] = fetch_as or "aeo-geo-check"
     if assistants:
         words_served = {}
         for assistant in ASSISTANTS:
@@ -810,7 +810,7 @@ def recommendations(report: dict) -> list[dict]:
 
 
 def format_report(report: dict) -> str:
-    as_crawler = report.get("fetched_as") not in (None, "agent-readiness-check")
+    as_crawler = report.get("fetched_as") not in (None, "aeo-geo-check")
     lines = [f"Agent readiness for {report['url']}: {report['score']}/100"
              + (f" (fetched as {report['fetched_as']})" if as_crawler else ""), ""]
     for category in dict.fromkeys(CATEGORY.values()):
@@ -835,7 +835,7 @@ def format_report(report: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="agent-readiness audit", description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(prog="aeo-geo audit", description=__doc__.splitlines()[0])
     parser.add_argument("urls", nargs="+", metavar="url")
     parser.add_argument("--json", action="store_true", help="print the reports as JSON")
     parser.add_argument("--expect", choices=["product"],

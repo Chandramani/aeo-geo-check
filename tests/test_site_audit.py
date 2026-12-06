@@ -2,17 +2,17 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agent_readiness_check.audit import core as ar
-from agent_readiness_check.audit.policies import apply_policy, page_type
-from agent_readiness_check.audit.report import compare
-from agent_readiness_check.audit.site import (
+from aeo_geo_check.audit import core as ar
+from aeo_geo_check.audit.policies import apply_policy, page_type
+from aeo_geo_check.audit.report import compare
+from aeo_geo_check.audit.site import (
     evidence_state,
     permitted,
     run,
     sitemap_urls,
     validate_config,
 )
-from agent_readiness_check.audit.snapshots import (
+from aeo_geo_check.audit.snapshots import (
     FetchResult,
     SnapshotFetcher,
     dump,
@@ -204,7 +204,7 @@ class FetchTests(unittest.TestCase):
         from email.message import Message
         from unittest.mock import Mock
 
-        from agent_readiness_check.audit.snapshots import Fetcher
+        from aeo_geo_check.audit.snapshots import Fetcher
 
         headers = Message()
         headers["Content-Type"] = "text/plain; charset=utf-8"
@@ -230,7 +230,7 @@ class FetchTests(unittest.TestCase):
     def test_scope_and_redirect_guard(self):
         from unittest.mock import Mock
 
-        from agent_readiness_check.audit.snapshots import Fetcher, ScopedRedirects
+        from aeo_geo_check.audit.snapshots import Fetcher, ScopedRedirects
 
         with tempfile.TemporaryDirectory() as temp:
             fetcher = Fetcher({"https://example.com"}, temp, delay=0)
@@ -348,7 +348,7 @@ class CrawlerTests(unittest.TestCase):
         self.assertIsNone(config["reachability_agent"])
 
     def test_replay_keeps_each_crawlers_capture_apart(self):
-        from agent_readiness_check.audit.snapshots import snapshot_key
+        from aeo_geo_check.audit.snapshots import snapshot_key
 
         url = "https://example.com/"
         with tempfile.TemporaryDirectory() as source, tempfile.TemporaryDirectory() as out:

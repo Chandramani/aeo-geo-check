@@ -6,7 +6,7 @@ import html
 from collections import defaultdict
 from pathlib import Path
 
-from agent_readiness_check.audit.snapshots import dump, origin
+from aeo_geo_check.audit.snapshots import dump, origin
 
 
 def aggregate(pages):
@@ -192,9 +192,9 @@ def write_report(report, output):
             + "</ul></details>"
         )
     page = f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Website agent-readiness audit</title><style>body{{font:16px/1.6 system-ui;max-width:1100px;margin:30px auto;padding:24px;background:#f5f7fb;color:#17243c}}
+<title>Website AEO/GEO audit</title><style>body{{font:16px/1.6 system-ui;max-width:1100px;margin:30px auto;padding:24px;background:#f5f7fb;color:#17243c}}
 details{{background:white;padding:16px;margin:12px 0;border-radius:8px}}table{{border-collapse:collapse;background:white;width:100%;margin:12px 0}}td,th{{border-bottom:1px solid #dde3ee;padding:8px;text-align:left;vertical-align:top}}summary{{cursor:pointer}}a{{overflow-wrap:anywhere}}p{{overflow-wrap:anywhere}}</style>
-<h1>Website agent-readiness audit</h1><p>{esc(report["created_at"])} · bounded public crawl</p>
+<h1>Website AEO/GEO audit</h1><p>{esc(report["created_at"])} · bounded public crawl</p>
 <p>This report describes observed access, content consistency and heuristic suggestions. It does not predict citations or prove vendor-crawler access.
 Unknown fetches remain unknown. Scope and coverage are recorded; this is not a complete index of either site.</p>
 {"".join(sections)}</html>"""

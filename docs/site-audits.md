@@ -1,6 +1,6 @@
 # Site audits and evidence-based evaluation
 
-Use `agent-readiness audit` for the single-page heuristic audit and `agent-readiness site` for a bounded site crawl with explicit fetch uncertainty, page-specific policies and preserved response evidence. Neither score predicts whether an AI assistant will cite a page.
+Use `aeo-geo audit` for the single-page heuristic audit and `aeo-geo site` for a bounded site crawl with explicit fetch uncertainty, page-specific policies and preserved response evidence. Neither score predicts whether an AI assistant will cite a page.
 
 ## First site audit
 
@@ -9,7 +9,7 @@ pip install -e .
 mkdir -p workspace/config
 cp examples/site.json workspace/config/site.json
 # Edit the two example roots, roles and limits.
-python -m agent_readiness_check site --config workspace/config/site.json --output workspace/audits/baseline
+python -m aeo_geo_check site --config workspace/config/site.json --output workspace/audits/baseline
 ```
 
 The new audit uses only Python 3.10+ standard-library dependencies. The config is for trusted operators: every permitted origin must be explicitly listed. It has no cookies, sign-in or authentication workflow. It reads public HTTP(S) content and does not submit forms or modify the audited sites.
@@ -73,11 +73,11 @@ The requests carry the crawler's name but come from this machine, not the vendor
 
 ```sh
 # Re-evaluate captured bytes with no network requests.
-python -m agent_readiness_check site --config workspace/config/site.json \
+python -m aeo_geo_check site --config workspace/config/site.json \
   --replay workspace/audits/baseline --output workspace/audits/replayed
 
 # New live observation, compared with the saved baseline.
-python -m agent_readiness_check site --config workspace/config/site.json \
+python -m aeo_geo_check site --config workspace/config/site.json \
   --baseline workspace/audits/baseline/report.json --output workspace/audits/current \
   --min-coverage 0.9
 ```
@@ -91,7 +91,7 @@ Exit status: 0 completed and met the supplied coverage threshold; 1 insufficient
 Create a draft task set from the captured pages:
 
 ```sh
-python -m agent_readiness_check evaluate --audit workspace/audits/baseline/report.json --draft \
+python -m aeo_geo_check evaluate --audit workspace/audits/baseline/report.json --draft \
   --limit 25 --output workspace/tasks/tasks.json
 ```
 
@@ -107,7 +107,7 @@ Example fact: `{"field":"billing_period","accepted_values":["monthly","per month
 Export prompts for any agent:
 
 ```sh
-python -m agent_readiness_check evaluate --audit workspace/audits/baseline/report.json \
+python -m aeo_geo_check evaluate --audit workspace/audits/baseline/report.json \
   --tasks workspace/tasks/tasks.json --export-prompts \
   --output workspace/evaluations/prompts.json
 ```
@@ -126,7 +126,7 @@ Provide predictions as a JSON object keyed by task ID:
 ```
 
 ```sh
-python -m agent_readiness_check evaluate --audit workspace/audits/baseline/report.json \
+python -m aeo_geo_check evaluate --audit workspace/audits/baseline/report.json \
   --tasks workspace/tasks/tasks.json --predictions workspace/tasks/predictions.json \
   --output workspace/evaluations/evaluation.json
 ```
@@ -137,7 +137,7 @@ Optionally run a single explicitly configured API engine using `--engine-config`
 
 ## Visibility evidence
 
-`src/agent_readiness_check/visibility/tracker.py` now adds `visibility-evidence.json`, an HTML section and a workbook sheet. The additions distinguish brand mentions from owned-domain citations, show exact citation hosts (including help subdomains) and expose completed-response coverage. Recommendation rates are unmeasured unless response rows have explicit reviewed labels:
+`src/aeo_geo_check/visibility/tracker.py` now adds `visibility-evidence.json`, an HTML section and a workbook sheet. The additions distinguish brand mentions from owned-domain citations, show exact citation hosts (including help subdomains) and expose completed-response coverage. Recommendation rates are unmeasured unless response rows have explicit reviewed labels:
 
 ```json
 {"recommendation":{"review_status":"reviewed","reviewer":"Reviewer name","value":true}}
@@ -148,7 +148,7 @@ Recommendation review coverage is always shown. A mention or a cited link is not
 Compare saved visibility results:
 
 ```sh
-python -m agent_readiness_check visibility-compare --results workspace/visibility/current/results.json \
+python -m aeo_geo_check visibility-compare --results workspace/visibility/current/results.json \
   --baseline workspace/visibility/baseline/results.json \
   --output workspace/visibility/comparison.json
 ```

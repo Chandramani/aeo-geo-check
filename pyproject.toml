@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "agent-readiness-check"
-version = "0.6.0"
-description = "Evidence-based website audits, AI visibility measurement and reviewed page-task evaluation"
+name = "aeo-geo-check"
+version = "0.7.0"
+description = "AEO and GEO checks: website audits, AI visibility measurement and reviewed page-task evaluation"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
@@ -14,10 +14,10 @@ dependencies = []
 visibility = ["anthropic>=1.1", "openpyxl>=3.1"]
 
 [project.scripts]
-agent-readiness = "agent_readiness_check.cli:main"
+aeo-geo = "aeo_geo_check.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-"agent_readiness_check.resources" = ["*.json"]
+"aeo_geo_check.resources" = ["*.json"]

@@ -1,4 +1,4 @@
-"""Support python -m agent_readiness_check."""
+"""Support python -m aeo_geo_check."""
 
 import sys
 

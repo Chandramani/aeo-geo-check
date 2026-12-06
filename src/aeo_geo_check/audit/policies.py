@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
-from agent_readiness_check.audit import core as ar
-from agent_readiness_check.audit.snapshots import robots_allow
+from aeo_geo_check.audit import core as ar
+from aeo_geo_check.audit.snapshots import robots_allow
 
 POLICY_VERSION = 2  # 2: adds the crawler parity check
 

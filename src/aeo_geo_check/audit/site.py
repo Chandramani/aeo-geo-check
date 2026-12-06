@@ -1,6 +1,6 @@
 """Bounded site-wide audit with explicit uncertainty and captured evidence.
 
-python -m agent_readiness_check site --config workspace/config/site.json --output workspace/audits/baseline
+python -m aeo_geo_check site --config workspace/config/site.json --output workspace/audits/baseline
 """
 
 from __future__ import annotations
@@ -15,16 +15,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urljoin
 
-from agent_readiness_check.audit import core as ar
-from agent_readiness_check.audit import crawlers
-from agent_readiness_check.audit.policies import (
+from aeo_geo_check.audit import core as ar
+from aeo_geo_check.audit import crawlers
+from aeo_geo_check.audit.policies import (
     POLICY_VERSION,
     apply_policy,
     page_type,
     summarize_checks,
 )
-from agent_readiness_check.audit.report import aggregate, compare, write_report
-from agent_readiness_check.audit.snapshots import (
+from aeo_geo_check.audit.report import aggregate, compare, write_report
+from aeo_geo_check.audit.snapshots import (
     Fetcher,
     SnapshotFetcher,
     dump,
@@ -438,7 +438,7 @@ def run(config, output, fetcher=None, log=print):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="agent-readiness site", description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(prog="aeo-geo site", description=__doc__.splitlines()[0])
     parser.add_argument("--config", required=True)
     parser.add_argument("--output", default="workspace/audits/latest")
     parser.add_argument("--baseline")
