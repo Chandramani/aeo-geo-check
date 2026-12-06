@@ -416,7 +416,7 @@ src/aeo_geo_check/
 examples/         # sample site, visibility and environment configuration
 requirements/     # optional dependency list
 tests/            # automated checks
-docs/             # workflow guides and the sample report
+docs/             # workflow guides, sample reports and the roadmap (docs/roadmap.md)
 workspace/        # ignored: local configuration, tasks and generated reports
 ```
 
