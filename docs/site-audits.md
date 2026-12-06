@@ -69,6 +69,12 @@ Many sites recognise AI crawlers by the name in the User-Agent header and serve 
 
 The requests carry the crawler's name but come from this machine, not the vendor's network, so a site that verifies crawlers by IP address serves them its ordinary page. Each page fetched as a crawler adds one request per name, and the walk adds up to `reachability_limit` per site. Both are captured, so `--replay` reproduces them offline. Policy version 2 adds the parity check, so runs made before it can't be used as a `--baseline`.
 
+## Error pages served with HTTP 200
+
+A site that answers a missing address with its error page and status 200 tells crawlers the page exists. The audit asks each site for an address that can't exist (`/aeo-geo-check-missing-page-probe`) and reports what comes back. Each audited page is then checked for an error page behind a success status: its title or main heading says not found, a short page says so, or it matches what the site served for the made-up address. Those pages get the state `error_page` and are not scored. A sitemap address that returns a web page with status 200 is reported as such, not as an inconclusive sitemap.
+
+Three fixes can result: pages that show an error with HTTP 200 (high), a sitemap address that returns a web page (high), and missing addresses that return HTTP 200 (advice). Recognising an error page is a heuristic. A single-page app that serves the same shell for every address, with no error text, can't be told apart from outside, so its pages are left as they are. Policy version 3 adds this check.
+
 ## Replay and monitor
 
 ```sh

@@ -16,6 +16,15 @@ COMMANDS = {
         "visibility.metrics",
         "Inspect or compare saved visibility evidence",
     ),
+    "draft-questions": (
+        "visibility.findability",
+        "Draft one visibility prompt per help article, with that article expected",
+    ),
+    "facts": ("audit.facts", "Check the site states the facts buyers ask about"),
+    "cited-pages": (
+        "visibility.cited",
+        "Check whether the pages assistants cite most mention the brand",
+    ),
     "evaluate": ("evaluation.tasks", "Draft, export or score reviewed page tasks"),
 }
 

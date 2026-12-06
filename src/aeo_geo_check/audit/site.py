@@ -16,7 +16,7 @@ from pathlib import Path
 from urllib.parse import urljoin
 
 from aeo_geo_check.audit import core as ar
-from aeo_geo_check.audit import crawlers
+from aeo_geo_check.audit import crawlers, errors
 from aeo_geo_check.audit.policies import (
     POLICY_VERSION,
     apply_policy,
@@ -157,7 +157,7 @@ def sitemap_urls(text):
     return kind, urls[:10000]
 
 
-def evidence_state(result):
+def evidence_state(result, probe_page=None):
     if result.error_type or result.status_code not in (200, 401, 403, 404, 410):
         return "unknown"
     if result.status_code != 200:
@@ -166,10 +166,12 @@ def evidence_state(result):
         return "unknown"
     page = ar.parse_page(result.body)
     if re.search(
-        r"(?i)^(404|page not found|not found|just a moment|access denied|sign in|log in|login)",
+        r"(?i)^(just a moment|access denied|sign in|log in|login)",
         page.title.strip(),
     ):
         return "blocked"
+    if errors.page_error(page, probe_page):
+        return "error_page"
     return "assessed"
 
 
@@ -228,6 +230,9 @@ def run(config, output, fetcher=None, log=print):
         root = origin(site["root"])
         robots = site_files[root]["robots.txt"]
         llms = site_files[root]["llms.txt"]
+        probe_info, probe_page = errors.probe(
+            fetcher, root, permitted(robots, root + errors.PROBE_PATH)
+        )
         declared = (
             re.findall(r"(?im)^\s*Sitemap:\s*(\S+)", robots.body)
             if robots_state(robots) == "known"
@@ -239,7 +244,7 @@ def run(config, output, fetcher=None, log=print):
         pending_maps = deque(
             (url, url in declared or url == root + "/sitemap.xml") for url in candidates
         )
-        seen_maps, found, map_results = set(), [], []
+        seen_maps, found, map_results, html_maps = set(), [], [], []
         valid_discoverable, unknown_maps = False, False
         while pending_maps and len(seen_maps) < config["max_discovery_requests"]:
             url, discoverable = pending_maps.popleft()
@@ -256,7 +261,9 @@ def run(config, output, fetcher=None, log=print):
                 continue
             result = fetcher.fetch(url)
             map_results.append(result.metadata())
-            if result.available:
+            if result.available and ar._looks_like_html(result.body):
+                html_maps.append(url)   # an error page served with HTTP 200, not a sitemap
+            elif result.available:
                 try:
                     kind, locations = sitemap_urls(result.body)
                     valid_discoverable |= discoverable
@@ -284,7 +291,12 @@ def run(config, output, fetcher=None, log=print):
             else {
                 "state": "fail",
                 "passed": False,
-                "detail": "No valid publicly discoverable sitemap found in the checked locations.",
+                "detail": "No valid publicly discoverable sitemap found in the checked locations."
+                + (
+                    f" {html_maps[0]} returns a web page with HTTP 200, not a sitemap."
+                    if html_maps
+                    else ""
+                ),
             }
         )
         sitemap_ok[root] = valid_discoverable
@@ -297,6 +309,8 @@ def run(config, output, fetcher=None, log=print):
             "robots": robots.metadata(),
             "llms": llms.metadata(),
             "max_pages": config["max_pages_per_site"],
+            "missing_page_probe": probe_info,
+            "sitemap_error_pages": html_maps,
         }
         while queue and attempts < config["max_pages_per_site"]:
             url = queue.popleft()
@@ -324,7 +338,7 @@ def run(config, output, fetcher=None, log=print):
                 )
                 continue
             result = fetcher.fetch(url)
-            state = evidence_state(result)
+            state = evidence_state(result, probe_page)
             record = {
                 "url": url,
                 "state": state,
@@ -333,6 +347,10 @@ def run(config, output, fetcher=None, log=print):
                 "coverage": 0,
                 "page_type": "unclassified",
             }
+            if state == "error_page":
+                record["reason"] = "Error page served with HTTP 200: " + errors.page_error(
+                    ar.parse_page(result.body), probe_page
+                )
             if state == "assessed":
                 final = normalize(result.final_url)
                 seen.add(final)
@@ -417,6 +435,7 @@ def run(config, output, fetcher=None, log=print):
     sites, fixes = aggregate(pages)
     if reachability:
         fixes = crawlers.reach_fixes(reachability) + fixes
+    fixes = errors.fixes(discovery, pages) + fixes
     report = {
         "schema_version": 1,
         "policy_version": POLICY_VERSION,

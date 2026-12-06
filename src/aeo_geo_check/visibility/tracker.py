@@ -109,8 +109,11 @@ def validate_config(config: dict) -> dict:
     names_brand = [first_mention(p if isinstance(p, str) else str(p.get("text", "")), config["brand"]) is not None for p in prompts]
     prompts = [p for p, named in zip(prompts, names_brand) if not named] + [p for p, named in zip(prompts, names_brand) if named]
     # A prompt is a string, or {"text": ..., "dimension": ...} to say what kind of question it is.
+    # "expect" names the page that should answer it; the key is kept only when given, so
+    # results from before it existed still compare.
     config["prompts"] = [{"id": n, "text": p if isinstance(p, str) else p["text"],
                           "dimension": "" if isinstance(p, str) else str(p.get("dimension", "")).strip()}
+                         | ({"expect": _expected(p["expect"])} if isinstance(p, dict) and p.get("expect") else {})
                          for n, p in enumerate(prompts, start=1)]
     if any(not p["text"].strip() for p in config["prompts"]):
         raise ConfigError("A prompt is empty.")
@@ -144,6 +147,14 @@ def validate_config(config: dict) -> dict:
         analysis.setdefault(key, value)
     config.setdefault("report", {})
     return config
+
+
+def _expected(value) -> list[str]:
+    from aeo_geo_check.visibility.findability import expected_urls
+    try:
+        return expected_urls(value)
+    except ValueError as error:
+        raise ConfigError(str(error)) from None
 
 
 def select_prompts(config: dict, spec: str) -> dict:
@@ -1220,9 +1231,13 @@ def write_outputs(results: dict, out_dir: str | Path, narrative: dict | None = N
     results["analysis"] = narrative
     paths = {"results": out_dir / "results.json", "report": out_dir / "report.html", "workbook": out_dir / "answers.xlsx"}
     paths["results"].write_text(json.dumps(results, indent=1), encoding="utf-8")
+    from aeo_geo_check.visibility.findability import assess, html_section
     from aeo_geo_check.visibility.metrics import html_summary
+    found = assess(results)
+    if found:
+        dump(out_dir / "findability.json", found)
     rendered = build_html(results, metrics, narrative, sample)
-    rendered = rendered.replace("</body>", html_summary(metrics["visibility_evidence"]) + "</body>")
+    rendered = rendered.replace("</body>", html_section(found) + html_summary(metrics["visibility_evidence"]) + "</body>")
     paths["report"].write_text(rendered, encoding="utf-8")
     try:
         build_workbook(results, metrics, narrative, paths["workbook"])

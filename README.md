@@ -14,6 +14,9 @@ People now ask an assistant instead of searching, and assistants read, compare a
 | [Readiness audit](#readiness-audit) | Can AI crawlers fetch a page, can answer engines quote it, and can agents read who is behind it and what it sells? Scored out of 100 with what to fix first. | `audit` |
 | [Site audit](#site-audits-and-task-evaluations) | The same questions across a bounded crawl of a site, plus what AI crawlers are actually served and which pages they can reach by following links | `site` |
 | [Task evaluation](#site-audits-and-task-evaluations) | Can a model pull the right facts, with supporting quotes, from the captured pages? | `evaluate` |
+| [Was the right page found?](#was-the-right-page-found) | For a question your help centre answers, do assistants cite that article, another page of yours, or nothing? | `draft-questions`, then `visibility` |
+| [Brand facts](#brand-facts) | Does your site state your pricing model, free trial, integrations, file formats and security where crawlers can read them, and what do assistants say instead? | `facts` |
+| [Cited pages](#cited-pages) | Which pages do assistants cite most, and do they mention you? | `cited-pages` |
 
 ## Install
 
@@ -90,7 +93,7 @@ Each run writes three files to `workspace/visibility/<brand>-<date>/`:
 |---|---|
 | `brand` | Name, other spellings (`aliases`) and `domains`. All three count as a mention in an answer. |
 | `competitors` | Name, other spellings (`aliases`) and `domains`. Two companies that have merged can be one entry, with both names as aliases. The optional `group` (`leader` or `peer`) is a label carried into the workbook. |
-| `prompts` | The questions to ask. A prompt that names your brand is asked but left out of the counts, since the answer is bound to mention it. Those prompts are numbered last, whatever their place in the file. Write them the way a buyer would type them, one question each. A prompt can be a string or `{"text": ..., "dimension": ...}`; with a dimension (category, problem-led, alternatives and so on) the report also breaks the appearance rate down by kind of question. |
+| `prompts` | The questions to ask. A prompt that names your brand is asked but left out of the counts, since the answer is bound to mention it. Those prompts are numbered last, whatever their place in the file. Write them the way a buyer would type them, one question each. A prompt can be a string or `{"text": ..., "dimension": ..., "expect": ...}`; with a dimension (category, problem-led, alternatives and so on) the report also breaks the appearance rate down by kind of question, and `expect` names the page, or list of pages, that should answer it ([below](#was-the-right-page-found)). |
 | `engines` | One entry per assistant: `provider` (`openai`, `anthropic` or `google`), `model`, the name of the environment variable holding its key, and whether to use web search. For Claude, `max_searches` caps the web searches per answer (10 by default). |
 | `runs_per_prompt` | Ask each prompt this many times. Answers vary, so more runs give a steadier number at more cost. |
 | `analysis` | The model that interprets the answers. Set `enabled` to `false` to write the report by rule, or `judge_branded` to `false` to skip judging the answers to prompts that name your brand. |
@@ -320,13 +323,53 @@ cp examples/site.json workspace/config/site.json
 aeo-geo site --config workspace/config/site.json --output workspace/audits/baseline
 ```
 
-It keeps the response evidence for every page, tells apart pages that were missing, blocked or couldn't be fetched, applies rules per page type, and groups recommendations that come from a shared template. It also fetches every page again as the named AI crawlers and flags pages where they are served less text or fewer links, then follows the links a crawler is served from each home page to show which pages it can reach and in how many clicks, and whether the sites link to each other. Runs can be replayed offline from snapshots and compared. A check that couldn't be decided stays unknown, and the weights are heuristics, not predictions of citation.
+It keeps the response evidence for every page, tells apart pages that were missing, blocked or couldn't be fetched, finds error pages served with a success status (including a sitemap address that returns a web page), applies rules per page type, and groups recommendations that come from a shared template. It also fetches every page again as the named AI crawlers and flags pages where they are served less text or fewer links, then follows the links a crawler is served from each home page to show which pages it can reach and in how many clicks, and whether the sites link to each other. Runs can be replayed offline from snapshots and compared. A check that couldn't be decided stays unknown, and the weights are heuristics, not predictions of citation.
 
 ![Sample site audit](docs/site-audit-sample.png)
 
 *The top of a sample site audit, for two made-up sites. The help centre serves crawlers its articles without navigation links and its home page as an empty shell, so a crawler following links from the home page reaches one of its seven pages, and with no sitemap it has no other way in.*
 
 `aeo-geo evaluate` drafts tasks from the captured pages for a person to review, and then scores a model's extracted fields and supporting quotes against them. It scores nothing until the references are reviewed and pinned to a snapshot. Site profiles, page snapshots and customer-specific task labels stay out of Git.
+
+## Findability, facts and cited pages
+
+Three checks that join the audit to what assistants actually say.
+
+### Was the right page found?
+
+Asking whether assistants name you misses a narrower question: when someone asks how to do something your help centre explains, do they find that article? Give a visibility prompt the page that should answer it, and the report adds a table of what each answer cited: the expected page, another page of yours, your site without a page address (Gemini gives only the site), your name without a citation, or nothing.
+
+```json
+{"text": "How do I connect Northwind to Salesforce?", "expect": "https://help.northwind.example/kb/salesforce"}
+```
+
+`draft-questions` writes a first draft of these from a site audit, one per help article, with the article expected:
+
+```sh
+aeo-geo draft-questions --audit workspace/audits/baseline/report.json --brand "Northwind" --out workspace/config/doc-questions.json
+```
+
+The drafts come from page titles ("Northwind - Slack Integration" becomes "How do I set up the Slack integration in Northwind?"), so edit each into the words a user would type and delete the ones nobody would ask, then add them to the prompts in your visibility config. The results also go to `findability.json`. Prompts without `expect` are unchanged, so earlier runs still compare.
+
+### Brand facts
+
+When your site is silent on a fact buyers ask about, assistants answer from marketplace listings, price trackers and reviews, and often contradict each other. `facts` reads the pages a site audit captured, finds sentences that state each fact, and says whether crawlers can reach those pages and are served them in full. Given a visibility run, it puts what the assistants said about each fact next to it, with the sites they cited.
+
+```sh
+aeo-geo facts --audit workspace/audits/baseline/report.json --results workspace/visibility/<run>/results.json
+```
+
+The default facts are pricing model, free trial, integrations, supported file formats, and security and compliance. Pass `--facts` with a JSON list of `{"name": ..., "patterns": [...]}` for your own. Facts are matched by pattern, sentence by sentence, so a menu item reading "Pricing" doesn't count, and blog posts and customer stories are left out. A match says the subject is covered, not that the statement is right: read the excerpts.
+
+### Cited pages
+
+A few list articles and comparison pages feed most answers to "best tools for X". `cited-pages` takes the pages cited in a visibility run's answers to questions that don't name you, fetches the most cited, and checks whether each mentions you and which tracked competitors it names. A page cited in dozens of answers that never mentions you is a specific target for outreach, or for a page of your own.
+
+```sh
+aeo-geo cited-pages --results workspace/visibility/<run>/results.json --top 20
+```
+
+It writes `cited-pages.html`, `.json` and `.csv` next to the run. The pages are fetched now, after the answers were given, so they may have changed. A page that needs JavaScript to show its text, a PDF, or a page that refuses the request is marked unknown, not "doesn't mention". Gemini's citations name only the site, so they count towards sites, not pages.
 
 ## Design choices
 
@@ -365,8 +408,8 @@ It keeps the response evidence for every page, tells apart pages that were missi
 
 ```text
 src/aeo_geo_check/
-  audit/          # page checks, site discovery, policies, snapshots and reports
-  visibility/     # provider calls, visibility reports and run comparisons
+  audit/          # page checks, site discovery, crawler views, error pages, brand facts and reports
+  visibility/     # provider calls, visibility reports, run comparisons, expected pages and cited pages
   evaluation/     # task drafting, prompt export and field/quote scoring
   resources/      # packaged offline demo data
   cli.py          # the aeo-geo command

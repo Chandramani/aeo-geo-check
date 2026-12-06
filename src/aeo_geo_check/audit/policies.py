@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from aeo_geo_check.audit import core as ar
 from aeo_geo_check.audit.snapshots import robots_allow
 
-POLICY_VERSION = 2  # 2: adds the crawler parity check
+POLICY_VERSION = 3  # 2: adds the crawler parity check; 3: error pages served with HTTP 200
 
 
 def page_type(url, page, role, rules=()):

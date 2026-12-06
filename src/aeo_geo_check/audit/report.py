@@ -15,7 +15,7 @@ def aggregate(pages):
         host = origin(page["url"])
         site = sites.setdefault(
             host,
-            {"pages": 0, "assessed": 0, "blocked": 0, "unknown": 0, "failed_checks": 0},
+            {"pages": 0, "assessed": 0, "blocked": 0, "unknown": 0, "error_page": 0, "failed_checks": 0},
         )
         site["pages"] += 1
         site[page["state"]] += 1
@@ -152,7 +152,9 @@ def write_report(report, output):
     for site, summary in report["sites"].items():
         sections.append(
             f"<h2>{esc(site)}</h2><p>{summary['pages']} pages: {summary['assessed']} assessed, "
-            f"{summary['blocked']} blocked, {summary['unknown']} unknown. "
+            f"{summary['blocked']} blocked, {summary['unknown']} unknown"
+            + (f", {summary['error_page']} error pages served with HTTP 200" if summary.get("error_page") else "")
+            + ". "
             f"{summary['failed_checks']} failed checks, grouped below by the fix that would clear them.</p>"
         )
         for fix in report["fixes"]:
