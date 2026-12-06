@@ -150,7 +150,11 @@ def write_report(report, output):
     if pairs:
         sections.append("<h2>Links between the sites</h2><ul>" + "".join(pairs) + "</ul>")
     for site, summary in report["sites"].items():
-        sections.append(f"<h2>{esc(site)}</h2><p>{esc(summary)}</p>")
+        sections.append(
+            f"<h2>{esc(site)}</h2><p>{summary['pages']} pages: {summary['assessed']} assessed, "
+            f"{summary['blocked']} blocked, {summary['unknown']} unknown. "
+            f"{summary['failed_checks']} failed checks, grouped below by the fix that would clear them.</p>"
+        )
         for fix in report["fixes"]:
             if fix["site"] == site:
                 sections.append(

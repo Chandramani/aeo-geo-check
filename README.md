@@ -322,6 +322,10 @@ agent-readiness site --config workspace/config/site.json --output workspace/audi
 
 It keeps the response evidence for every page, tells apart pages that were missing, blocked or couldn't be fetched, applies rules per page type, and groups recommendations that come from a shared template. It also fetches every page again as the named AI crawlers and flags pages where they are served less text or fewer links, then follows the links a crawler is served from each home page to show which pages it can reach and in how many clicks, and whether the sites link to each other. Runs can be replayed offline from snapshots and compared. A check that couldn't be decided stays unknown, and the weights are heuristics, not predictions of citation.
 
+![Sample site audit](docs/site-audit-sample.png)
+
+*The top of a sample site audit, for two made-up sites. The help centre serves crawlers its articles without navigation links and its home page as an empty shell, so a crawler following links from the home page reaches one of its seven pages, and with no sitemap it has no other way in.*
+
 `agent-readiness evaluate` drafts tasks from the captured pages for a person to review, and then scores a model's extracted fields and supporting quotes against them. It scores nothing until the references are reviewed and pinned to a snapshot. Site profiles, page snapshots and customer-specific task labels stay out of Git.
 
 ## Design choices
